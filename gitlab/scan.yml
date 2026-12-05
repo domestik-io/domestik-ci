@@ -1,0 +1,28 @@
+# Source du composant scan (voir tools/gentemplates) : scan Trivy de Harbor.
+spec:
+  description: "Scanne l'image poussée avec le Trivy de Harbor ; rapport seul par défaut. Documentation : docs/components/scan.md"
+  inputs:
+    stage:
+      default: test
+      description: Stage du job domestik:scan.
+    digest:
+      default: ""
+      description: Digest à scanner ; vide pour DOMESTIK_DIGEST, publié par domestik:push.
+    block_on:
+      default: none
+      options: [none, critical]
+      description: "critical : échoue sur une vulnérabilité Critical corrigeable."
+---
+"domestik:scan":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:push"
+      artifacts: true
+  variables:
+    INPUT_DIGEST: $[[ inputs.digest ]]
+    INPUT_BLOCK_ON: $[[ inputs.block_on ]]
+  script:
+    - "@@script scan@@"

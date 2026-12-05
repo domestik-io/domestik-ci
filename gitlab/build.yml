@@ -1,0 +1,43 @@
+# Source du composant build (voir tools/gentemplates) : construction de l'image, sans privilège.
+spec:
+  description: "Construit l'image : kaniko si un Dockerfile existe, sinon buildpacks Paketo. Documentation : docs/components/build.md"
+  inputs:
+    stage:
+      default: build
+      description: Stage du job domestik:build.
+    context:
+      default: "."
+      description: Répertoire de build, relatif à la racine du dépôt.
+    dockerfile:
+      default: Dockerfile
+      description: Chemin du Dockerfile, relatif à la racine du dépôt.
+    strategy:
+      default: auto
+      options: [auto, dockerfile, buildpack]
+      description: "auto : kaniko si le Dockerfile existe, sinon buildpacks."
+---
+"domestik:build":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: $DOMESTIK_BUILD_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_CONTEXT: $[[ inputs.context ]]
+    INPUT_DOCKERFILE: $[[ inputs.dockerfile ]]
+    INPUT_STRATEGY: $[[ inputs.strategy ]]
+    INPUT_BUILD_ID: $CI_PIPELINE_ID
+    DOMESTIK_BUILD_IMAGE: "@@image CNB@@"
+  rules:
+    - if: $INPUT_STRATEGY == "dockerfile"
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - if: $INPUT_STRATEGY == "auto"
+      exists: ["$[[ inputs.dockerfile ]]"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - when: on_success
+  script:
+    - "@@script build@@"
+  artifacts:
+    paths: [image.tar, image.ref]
+    expire_in: 1 day

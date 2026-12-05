@@ -1,0 +1,61 @@
+#!/usr/bin/env bats
+# Tests de scripts/lint.sh : linter de la stack, sans effet s'il n'est pas configuré.
+
+load helpers/common
+
+setup() {
+  common_setup
+  stub npm; stub pip; stub python; stub go
+  stub_script composer 'case "$1" in run-script) [ "$2" = "--list" ] && printf "%s\n" "  ${COMPOSER_SCRIPTS:-}";; esac; exit 0'
+}
+
+@test "lint node runs npm run lint --if-present" {
+  touch package.json package-lock.json
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'npm ci\nnpm run lint --if-present')" ]
+}
+
+@test "lint python runs ruff when it is declared" {
+  printf 'fastapi\nruff==0.14.*\n' >requirements.txt
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npython -m ruff check .')" ]
+}
+
+@test "lint python is a no-op without ruff" {
+  printf 'fastapi\n' >requirements.txt
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ ! -s "$CALLS" ]
+  [[ "$stderr" == *"aucun linter"* ]]
+}
+
+@test "lint go runs go vet" {
+  touch go.mod
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "go vet ./..." ]
+}
+
+@test "lint php runs the composer lint script when defined" {
+  touch composer.json
+  COMPOSER_SCRIPTS=lint run_script lint
+  [ "$status" -eq 0 ]
+  called '^composer run-script lint$'
+}
+
+@test "lint php is a no-op without a lint script" {
+  touch composer.json
+  COMPOSER_SCRIPTS=test run_script lint
+  [ "$status" -eq 0 ]
+  ! called '^composer run-script lint$'
+  [[ "$stderr" == *"aucun linter"* ]]
+}
+
+@test "lint script input overrides default" {
+  touch package.json
+  INPUT_SCRIPT='npm run lint:strict' run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "npm run lint:strict" ]
+}

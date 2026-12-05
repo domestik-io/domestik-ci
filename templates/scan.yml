@@ -1,0 +1,264 @@
+# Généré par make generate depuis gitlab/scan.yml et scripts/scan.sh : ne pas modifier ici.
+# Source du composant scan (voir tools/gentemplates) : scan Trivy de Harbor.
+spec:
+  description: "Scanne l'image poussée avec le Trivy de Harbor ; rapport seul par défaut. Documentation : docs/components/scan.md"
+  inputs:
+    stage:
+      default: test
+      description: Stage du job domestik:scan.
+    digest:
+      default: ""
+      description: Digest à scanner ; vide pour DOMESTIK_DIGEST, publié par domestik:push.
+    block_on:
+      default: none
+      options: [none, critical]
+      description: "critical : échoue sur une vulnérabilité Critical corrigeable."
+---
+"domestik:scan":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:push"
+      artifacts: true
+  variables:
+    INPUT_DIGEST: $[[ inputs.digest ]]
+    INPUT_BLOCK_ON: $[[ inputs.block_on ]]
+  script:
+    - |
+      # Composant scan : déclenche le scan Trivy de Harbor sur l'image poussée et affiche le rapport.
+      #
+      # Entrées : digest (sha256:…, défaut DOMESTIK_DIGEST, sortie GitLab du composant push),
+      #           block_on (none|critical, défaut none).
+      #   none      rapport seulement ; une erreur de Harbor est un avertissement, jamais un échec
+      #   critical  échoue s'il existe au moins une vulnérabilité Critical corrigeable (fix_version)
+      # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD ;
+      # DOMESTIK_SCAN_TIMEOUT (secondes, défaut 600), DOMESTIK_SCAN_INTERVAL (défaut 5),
+      # DOMESTIK_HARBOR_API (défaut https://$DOMESTIK_REGISTRY/api/v2.0).
+      # Outils : curl, jq (installés avec apk s'ils manquent, dans l'image alpine du job).
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13).
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] ERREUR: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "nom de variable invalide : $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "nom de variable invalide : $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} absente ou vide"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "commande ${_cmd} introuvable dans le PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "entrée $1 obligatoire ($_var vide)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack non reconnue : ni go.mod, ni composer.json, ni requirements.txt/pyproject.toml, ni package.json (entrée stack ou script)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "stack inconnue : $_stack (auto, node, python, php ou go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "commande personnalisée : $1"
+        sh -ec "$1"
+      }
+      # --- fin de scripts/lib.sh ---
+
+      digest="$(input digest "${DOMESTIK_DIGEST:-}")"
+      block_on="$(input block_on none)"
+      case "$block_on" in
+        none | critical) ;;
+        *) die "block_on inconnu : $block_on (none ou critical)" ;;
+      esac
+      hex="${digest#sha256:}"
+      case "$digest:${#hex}" in
+        sha256:*:64) ;;
+        *) die "digest invalide : $digest" ;;
+      esac
+      case "$hex" in
+        *[!0-9a-f]*) die "digest invalide : $digest" ;;
+      esac
+      need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+      if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        if command -v apk >/dev/null 2>&1; then
+          log "installation de curl et jq (apk)"
+          apk add --no-cache --quiet curl jq >&2
+        fi
+      fi
+      need_cmd curl jq
+
+      # Échec de Harbor : avertissement en mode rapport, erreur en mode bloquant.
+      fail() {
+        if [ "$block_on" = critical ]; then die "$*"; fi
+        log "AVERTISSEMENT: $* (scan non bloquant, on continue)"
+        exit 0
+      }
+
+      api="${DOMESTIK_HARBOR_API:-https://$DOMESTIK_REGISTRY/api/v2.0}"
+      path="${DOMESTIK_IMAGE#*/}"
+      project="${path%%/*}"
+      repo="${path#*/}"
+      [ -n "$project" ] && [ "$repo" != "$path" ] || die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+      # Harbor exige le nom de dépôt doublement encodé (/ -> %252F).
+      repo_enc="$(printf '%s' "$repo" | sed 's|/|%252F|g')"
+      artifact="$api/projects/$project/repositories/$repo_enc/artifacts/$digest"
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      (
+        umask 077
+        printf 'machine %s login %s password %s\n' \
+          "$(printf '%s' "$api" | sed 's|^[a-z]*://||; s|[:/].*||')" "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" >"$work/netrc"
+      )
+
+      # call MÉTHODE URL : requête authentifiée ; corps dans $work/body, code HTTP sur stdout.
+      call() {
+        curl -sS --netrc-file "$work/netrc" -X "$1" -H 'Accept: application/json' \
+          -o "$work/body" -w '%{http_code}' "$2" || echo 000
+      }
+
+      log "scan Harbor de $DOMESTIK_IMAGE@$digest"
+      code="$(call POST "$artifact/scan")"
+      case "$code" in
+        2??) ;;
+        *) fail "Harbor a refusé le scan (HTTP $code) ; le robot a-t-il la permission scan ?" ;;
+      esac
+
+      timeout="${DOMESTIK_SCAN_TIMEOUT:-600}"
+      interval="${DOMESTIK_SCAN_INTERVAL:-5}"
+      start="$(date +%s)"
+      while :; do
+        code="$(call GET "$artifact?with_scan_overview=true")"
+        case "$code" in
+          2??) ;;
+          *) fail "lecture de l'état du scan impossible (HTTP $code)" ;;
+        esac
+        state="$(jq -r '[.scan_overview // {} | .[] | .scan_status][0] // "Pending"' "$work/body")"
+        case "$state" in
+          Success) break ;;
+          Error | Stopped) fail "le scan Harbor a fini en état $state" ;;
+        esac
+        [ $(($(date +%s) - start)) -lt "$timeout" ] || fail "scan non terminé après ${timeout}s (état $state)"
+        sleep "$interval"
+      done
+
+      code="$(call GET "$artifact/additions/vulnerabilities")"
+      case "$code" in
+        2??) ;;
+        *) fail "lecture du rapport impossible (HTTP $code)" ;;
+      esac
+      jq '[.[] | .vulnerabilities // [] | .[]]' "$work/body" >"$work/vulns.json"
+
+      log "vulnérabilités par gravité :"
+      jq -r 'group_by(.severity) | map("  \(.[0].severity) : \(length)") | .[]' "$work/vulns.json" >&2
+      [ "$(jq length "$work/vulns.json")" -gt 0 ] || log "  aucune"
+      jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(.version) -> \(if (.fix_version // "") == "" then "pas de correctif" else .fix_version end)"' \
+        "$work/vulns.json" >&2
+
+      fixable="$(jq '[.[] | select(.severity == "Critical" and (.fix_version // "") != "")] | length' "$work/vulns.json")"
+      if [ "$block_on" = critical ] && [ "$fixable" -gt 0 ]; then
+        die "$fixable vulnérabilité(s) Critical corrigeable(s) : mettre à jour l'image de base ou les dépendances"
+      fi
+      log "scan terminé ($fixable Critical corrigeable(s), block_on=$block_on)"
