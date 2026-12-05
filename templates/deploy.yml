@@ -1,0 +1,288 @@
+# Généré par make generate depuis gitlab/deploy.yml et scripts/deploy.sh : ne pas modifier ici.
+# Source du composant deploy (voir tools/gentemplates) : commit de envs/<env>/image.yaml.
+spec:
+  description: "Déploie une image : commit de envs/<env>/image.yaml dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
+  inputs:
+    stage:
+      default: deploy
+      description: Stage du job domestik:deploy.
+    env:
+      description: Environnement (dossier envs/<env>/ du repo de config).
+    tag:
+      default: dev-$CI_COMMIT_SHORT_SHA
+      description: Tag de l'image déployée (variables CI acceptées).
+    digest:
+      default: ""
+      description: Digest de l'image ; vide pour DOMESTIK_DIGEST, publié par domestik:push ou domestik:promote.
+---
+"domestik:deploy":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  # Un déploiement à la fois par environnement ; deploy réessaie aussi si un autre pipeline commite.
+  resource_group: domestik-deploy-$[[ inputs.env ]]
+  variables:
+    INPUT_ENV: $[[ inputs.env ]]
+    INPUT_TAG: $[[ inputs.tag ]]
+    INPUT_DIGEST: $[[ inputs.digest ]]
+    GIT_STRATEGY: none
+  script:
+    - |
+      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config.
+      # ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
+      #
+      # Entrées :
+      #   env     environnement (dev, staging, prod…), obligatoire
+      #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0), obligatoire
+      #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
+      # Comportement :
+      #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
+      #   - image.yaml déjà à jour : aucun commit, code 0 ;
+      #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
+      #     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
+      # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
+      # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
+      # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
+      # Outils : git, yq (installés avec apk s'ils manquent, dans l'image alpine du job).
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] ERREUR: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "nom de variable invalide : $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "nom de variable invalide : $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} absente ou vide"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "commande ${_cmd} introuvable dans le PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "entrée $1 obligatoire ($_var vide)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack non reconnue : ni go.mod, ni composer.json, ni requirements.txt/pyproject.toml, ni package.json (entrée stack ou script)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "stack inconnue : $_stack (auto, node, python, php ou go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # valid_tag TAG : échoue si TAG n'est pas un tag d'image valide ([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}).
+      valid_tag() {
+        case "$1" in
+          [A-Za-z0-9_]*) ;;
+          *) die "tag invalide : $1" ;;
+        esac
+        case "$1" in
+          *[!A-Za-z0-9_.-]*) die "tag invalide : $1" ;;
+        esac
+        [ "${#1}" -le 128 ] || die "tag invalide (plus de 128 caractères)"
+      }
+
+      # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
+      valid_digest() {
+        _hex="${1#sha256:}"
+        case "$1:${#_hex}" in
+          sha256:*:64) ;;
+          *) die "digest invalide : $1" ;;
+        esac
+        case "$_hex" in
+          *[!0-9a-f]*) die "digest invalide : $1" ;;
+        esac
+      }
+
+      # ensure_pkgs COMMANDE… : installe avec apk (image alpine des jobs) les commandes absentes, du
+      # même nom que leur paquet ; ne fait rien hors alpine. need_cmd vérifie ensuite.
+      ensure_pkgs() {
+        _missing=
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
+        done
+        if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
+          log "installation de$_missing (apk)"
+          apk add --no-cache --quiet $_missing >&2
+        fi
+        need_cmd "$@"
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "commande personnalisée : $1"
+        sh -ec "$1"
+      }
+      # --- fin de scripts/lib.sh ---
+
+      need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+      env_name="$(input env)"
+      case "$env_name" in
+        [a-z0-9]*) ;;
+        *) die "env invalide : $env_name" ;;
+      esac
+      case "$env_name" in
+        *[!a-z0-9-]*) die "env invalide : $env_name (minuscules, chiffres et tirets)" ;;
+      esac
+      tag="$(input tag)"
+      valid_tag "$tag"
+      digest="$(input digest "${DOMESTIK_DIGEST:-}")"
+      valid_digest "$digest"
+      delay="${DOMESTIK_DEPLOY_RETRY_DELAY:-2}"
+      case "$delay" in
+        '' | *[!0-9]*) die "DOMESTIK_DEPLOY_RETRY_DELAY invalide : $delay (secondes)" ;;
+      esac
+      ensure_pkgs git yq
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      repo="$work/config"
+      file="envs/$env_name/image.yaml"
+      export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
+      # Identifiants fournis par un credential helper qui lit les variables au moment de l'appel : le
+      # token n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans .git/config.
+      helper='!f() { test "$1" = get || exit 0; printf "username=%s\npassword=%s\n" "$DOMESTIK_CONFIG_USER" "$DOMESTIK_CONFIG_TOKEN"; }; f'
+
+      # g ARGS… : git dans le clone du repo de config, avec les identifiants et l'auteur des commits.
+      g() {
+        git -C "$repo" -c credential.helper= -c "credential.helper=$helper" \
+          -c user.name="Domestik CI" -c user.email=ci@domestik.fr "$@"
+      }
+
+      log "clone du repo de config"
+      git -c credential.helper= -c "credential.helper=$helper" \
+        clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$repo" 2>"$work/err" \
+        || die "clone du repo de config impossible : $(head -c 500 "$work/err")"
+      branch="$(git -C "$repo" symbolic-ref --short HEAD)"
+
+      export DOMESTIK_DEPLOY_REPOSITORY="$DOMESTIK_IMAGE" DOMESTIK_DEPLOY_TAG="$tag" DOMESTIK_DEPLOY_DIGEST="$digest"
+      attempt=1
+      while :; do
+        if [ "$attempt" -gt 1 ]; then
+          g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "fetch du repo de config impossible : $(head -c 500 "$work/err")"
+          g reset --quiet --hard "origin/$branch"
+        fi
+        if [ ! -d "$repo/envs/$env_name" ]; then
+          log "pas d'environnement $env_name dans le repo de config (envs/$env_name/ absent) : rien à déployer"
+          exit 0
+        fi
+        # yq -i garde les commentaires et l'ordre des clés d'un image.yaml existant.
+        [ -f "$repo/$file" ] || printf 'image: {}\n' >"$repo/$file"
+        yq -i '.image.repository = strenv(DOMESTIK_DEPLOY_REPOSITORY) | .image.tag = strenv(DOMESTIK_DEPLOY_TAG) | .image.digest = strenv(DOMESTIK_DEPLOY_DIGEST)' "$repo/$file"
+        g add -- "$file"
+        if g diff --cached --quiet; then
+          log "$file déjà à jour ($tag, $digest) : rien à commiter"
+          exit 0
+        fi
+        g commit --quiet -m "chore($env_name): deploy $tag" -- "$file"
+        if g push --quiet origin "HEAD:refs/heads/$branch" 2>"$work/err"; then
+          log "déployé : $file -> $tag ($digest), branche $branch"
+          exit 0
+        fi
+        case "$(cat "$work/err")" in
+          *rejected* | *non-fast-forward* | *"fetch first"*) ;;
+          *) die "push du repo de config refusé : $(head -c 500 "$work/err")" ;;
+        esac
+        [ "$attempt" -lt 5 ] || die "push du repo de config refusé 5 fois (commits concurrents) : abandon"
+        log "push refusé, un autre pipeline a commité entre-temps (essai $attempt/5) : nouvel essai"
+        sleep "$((delay * attempt))"
+        attempt=$((attempt + 1))
+      done

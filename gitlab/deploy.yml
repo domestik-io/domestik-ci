@@ -1,0 +1,30 @@
+# Source du composant deploy (voir tools/gentemplates) : commit de envs/<env>/image.yaml.
+spec:
+  description: "Déploie une image : commit de envs/<env>/image.yaml dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
+  inputs:
+    stage:
+      default: deploy
+      description: Stage du job domestik:deploy.
+    env:
+      description: Environnement (dossier envs/<env>/ du repo de config).
+    tag:
+      default: dev-$CI_COMMIT_SHORT_SHA
+      description: Tag de l'image déployée (variables CI acceptées).
+    digest:
+      default: ""
+      description: Digest de l'image ; vide pour DOMESTIK_DIGEST, publié par domestik:push ou domestik:promote.
+---
+"domestik:deploy":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  # Un déploiement à la fois par environnement ; deploy réessaie aussi si un autre pipeline commite.
+  resource_group: domestik-deploy-$[[ inputs.env ]]
+  variables:
+    INPUT_ENV: $[[ inputs.env ]]
+    INPUT_TAG: $[[ inputs.tag ]]
+    INPUT_DIGEST: $[[ inputs.digest ]]
+    GIT_STRATEGY: none
+  script:
+    - "@@script deploy@@"

@@ -19,22 +19,9 @@ case "$block_on" in
   none | critical) ;;
   *) die "block_on inconnu : $block_on (none ou critical)" ;;
 esac
-hex="${digest#sha256:}"
-case "$digest:${#hex}" in
-  sha256:*:64) ;;
-  *) die "digest invalide : $digest" ;;
-esac
-case "$hex" in
-  *[!0-9a-f]*) die "digest invalide : $digest" ;;
-esac
+valid_digest "$digest"
 need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
-if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
-  if command -v apk >/dev/null 2>&1; then
-    log "installation de curl et jq (apk)"
-    apk add --no-cache --quiet curl jq >&2
-  fi
-fi
-need_cmd curl jq
+ensure_pkgs curl jq
 
 # Échec de Harbor : avertissement en mode rapport, erreur en mode bloquant.
 fail() {

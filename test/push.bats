@@ -4,18 +4,11 @@
 load helpers/common
 
 setup_file() {
-  command -v crane >/dev/null || skip "crane absent"
-  PORT_FILE="$BATS_FILE_TMPDIR/port"
-  # Port libre choisi par l'OS, puis registre en mémoire.
-  PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  crane registry serve --address "127.0.0.1:$PORT" >"$BATS_FILE_TMPDIR/registry.log" 2>&1 &
-  echo $! >"$BATS_FILE_TMPDIR/registry.pid"
-  for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$PORT/v2/" >/dev/null 2>&1 && break; sleep 0.1; done
-  export REG="127.0.0.1:$PORT"
+  start_registry
 }
 
 teardown_file() {
-  [ -f "$BATS_FILE_TMPDIR/registry.pid" ] && kill "$(cat "$BATS_FILE_TMPDIR/registry.pid")" 2>/dev/null || true
+  stop_registry
 }
 
 setup() {

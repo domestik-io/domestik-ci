@@ -79,3 +79,29 @@ excludes() {
       ;;
   esac
 }
+
+# start_registry : registre OCI en mémoire (crane registry serve) sur un port libre, pour les
+# tests d'un fichier (setup_file). Exporte REG (hôte:port). stop_registry dans teardown_file.
+start_registry() {
+  command -v crane >/dev/null || skip "crane absent"
+  local port
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  crane registry serve --address "127.0.0.1:$port" >"$BATS_FILE_TMPDIR/registry.log" 2>&1 &
+  echo $! >"$BATS_FILE_TMPDIR/registry.pid"
+  for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$port/v2/" >/dev/null 2>&1 && break; sleep 0.1; done
+  export REG="127.0.0.1:$port"
+}
+
+stop_registry() {
+  if [ -f "$BATS_FILE_TMPDIR/registry.pid" ]; then
+    kill "$(cat "$BATS_FILE_TMPDIR/registry.pid")" 2>/dev/null || true
+  fi
+}
+
+# git_identity : auteur et committer git des dépôts de test, sans dépendre de la config du poste.
+git_identity() {
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+  export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  printf '[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
+}

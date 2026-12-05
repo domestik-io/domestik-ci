@@ -7,6 +7,9 @@
 #   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut Dockerfile)
 #   strategy    auto|dockerfile|buildpack (défaut auto : Dockerfile présent -> kaniko, sinon CNB)
 #   build_id    identifiant unique du build (pipeline ou run), obligatoire pour buildpack
+#   revision    SHA du commit construit (GitLab : $CI_COMMIT_SHA, GitHub : github.sha), posé en
+#               label org.opencontainers.image.revision ; promote le lit pour vérifier que le code
+#               mis en prod est celui de l'image validée
 # Sorties (fichiers du répertoire de travail, lus par le composant push) :
 #   dockerfile  image.tar : archive de l'image (kaniko --no-push --tar-path), rien n'est poussé
 #   buildpack   image.ref : <image>@<digest>. lifecycle creator ne sait que pousser : l'image est
@@ -22,6 +25,12 @@ root="$(pwd)"
 context="$(input context .)"
 dockerfile="$(input dockerfile Dockerfile)"
 strategy="$(input strategy auto)"
+revision="$(input revision "")"
+case "$revision" in
+  '') log "AVERTISSEMENT: pas de revision : l'image n'aura pas de label org.opencontainers.image.revision, promote ne pourra pas vérifier son code" ;;
+  *[!0-9a-f]*) die "revision invalide : $revision (SHA de commit attendu)" ;;
+  *) [ "${#revision}" -ge 7 ] && [ "${#revision}" -le 64 ] || die "revision invalide : $revision (SHA de commit attendu)" ;;
+esac
 
 [ -d "$context" ] || die "répertoire de build introuvable : $context"
 context_abs="$(cd "$context" && pwd)"
@@ -47,12 +56,15 @@ rm -f "$root/image.tar" "$root/image.ref"
 if [ "$strategy" = dockerfile ]; then
   need_cmd executor
   log "kaniko : $dockerfile, contexte $context"
+  set --
+  if [ -n "$revision" ]; then set -- "--label=org.opencontainers.image.revision=$revision"; fi
   executor \
     --context="dir://$context_abs" \
     --dockerfile="$dockerfile_abs" \
     --destination="$DOMESTIK_IMAGE:build" \
     --no-push \
-    --tar-path="$root/image.tar"
+    --tar-path="$root/image.tar" \
+    "$@"
   [ -f "$root/image.tar" ] || die "kaniko n'a pas produit image.tar"
   log "image construite : image.tar"
   exit 0
@@ -68,10 +80,15 @@ creator="$(command -v creator || echo /cnb/lifecycle/creator)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 registry_auth "$work/docker"
+# lifecycle n'a pas d'option de label : le buildpack Paketo image-labels lit BP_OCI_REVISION dans
+# l'environnement de la plateforme (<platform>/env/), comme vérifié au test jetable DOM-26.
+mkdir -p "$work/platform/env"
+if [ -n "$revision" ]; then printf '%s' "$revision" >"$work/platform/env/BP_OCI_REVISION"; fi
 ref="$DOMESTIK_IMAGE:build-$build_id"
 log "buildpacks : contexte $context, image temporaire $ref"
 DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$creator" \
   -app="$context_abs" \
+  -platform="$work/platform" \
   -layers="$work/layers" \
   -report="$work/report.toml" \
   "$ref"

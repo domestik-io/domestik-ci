@@ -1,0 +1,26 @@
+name: domestik promote
+description: "Publie l'image validée sous le tag de release, par digest et sans reconstruire, si le code n'a pas changé (hors CHANGELOG.md). Documentation : docs/components/promote.md"
+inputs:
+  candidate_tag:
+    description: Tag de l'image validée (dernier rc, ou dernière image dev).
+    required: true
+  release_tag:
+    description: Tag de release, par exemple 1.4.0.
+    required: true
+  candidate_commit:
+    description: Commit de l'image validée ; vide pour son label org.opencontainers.image.revision.
+    default: ""
+outputs:
+  digest:
+    description: Digest (sha256:…) de l'image promue.
+    value: ${{ steps.promote.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: promote
+      shell: sh
+      env:
+        INPUT_CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        INPUT_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" promote

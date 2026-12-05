@@ -40,3 +40,16 @@ extract() {
   [ "$status" -eq 1 ]
   contains "$stderr" "[domestik] ERREUR:"
 }
+
+@test "generated promote and deploy components validate their inputs like the originals" {
+  extract promote
+  extract deploy
+  export DOMESTIK_IMAGE=harbor.example.com/acme-shop/shop
+  INPUT_CANDIDATE_TAG='bad tag' INPUT_RELEASE_TAG=1.0.0 run --separate-stderr $SH "$BATS_TEST_TMPDIR/promote.sh"
+  [ "$status" -eq 1 ]
+  contains "$stderr" "tag invalide"
+  DOMESTIK_CONFIG_REPO=file:///nowhere DOMESTIK_CONFIG_TOKEN=x INPUT_ENV=dev INPUT_TAG=dev-1 INPUT_DIGEST=sha256:abc \
+    run --separate-stderr $SH "$BATS_TEST_TMPDIR/deploy.sh"
+  [ "$status" -eq 1 ]
+  contains "$stderr" "digest invalide"
+}

@@ -12,14 +12,7 @@
 need_env DOMESTIK_IMAGE
 need_cmd crane
 tag="$(input tag)"
-case "$tag" in
-  [A-Za-z0-9_]*) ;;
-  *) die "tag invalide : $tag" ;;
-esac
-case "$tag" in
-  *[!A-Za-z0-9_.-]*) die "tag invalide : $tag" ;;
-esac
-[ "${#tag}" -le 128 ] || die "tag invalide (plus de 128 caractères)"
+valid_tag "$tag"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

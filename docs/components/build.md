@@ -7,6 +7,8 @@ Construit l'image de l'application, **sans démon Docker ni privilège** (sur Gi
 - **Dockerfile présent** : kaniko (fork maintenu `osscontainertools/kaniko`) construit l'image sans la pousser et l'écrit dans `image.tar`.
 - **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
 
+Dans les deux cas, l'image porte le label `org.opencontainers.image.revision` : le SHA du commit construit (`$CI_COMMIT_SHA` sur GitLab, `github.sha` sur GitHub). Le composant [promote](promote.md) s'en sert pour vérifier que le code mis en prod est bien celui de l'image validée. Avec kaniko, c'est l'option `--label` ; avec les buildpacks, la variable `BP_OCI_REVISION` de la plateforme, lue par le buildpack Paketo `image-labels`.
+
 Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `image.tar` ou `image.ref`, sans reconstruire.
 
 ## Entrées

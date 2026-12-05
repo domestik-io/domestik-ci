@@ -123,6 +123,45 @@ registry_auth() {
   _auth=
 }
 
+# valid_tag TAG : échoue si TAG n'est pas un tag d'image valide ([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}).
+valid_tag() {
+  case "$1" in
+    [A-Za-z0-9_]*) ;;
+    *) die "tag invalide : $1" ;;
+  esac
+  case "$1" in
+    *[!A-Za-z0-9_.-]*) die "tag invalide : $1" ;;
+  esac
+  [ "${#1}" -le 128 ] || die "tag invalide (plus de 128 caractères)"
+}
+
+# valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
+valid_digest() {
+  _hex="${1#sha256:}"
+  case "$1:${#_hex}" in
+    sha256:*:64) ;;
+    *) die "digest invalide : $1" ;;
+  esac
+  case "$_hex" in
+    *[!0-9a-f]*) die "digest invalide : $1" ;;
+  esac
+}
+
+# ensure_pkgs COMMANDE… : installe avec apk (image alpine des jobs) les commandes absentes, du
+# même nom que leur paquet ; ne fait rien hors alpine. need_cmd vérifie ensuite.
+ensure_pkgs() {
+  _missing=
+  for _cmd in "$@"; do
+    command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
+  done
+  if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
+    log "installation de$_missing (apk)"
+    # shellcheck disable=SC2086 # liste de paquets, découpée exprès
+    apk add --no-cache --quiet $_missing >&2
+  fi
+  need_cmd "$@"
+}
+
 # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
 run_user_script() {
   log "commande personnalisée : $1"
