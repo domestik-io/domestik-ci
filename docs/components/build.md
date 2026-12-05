@@ -1,0 +1,105 @@
+# build
+
+## Rôle
+
+Construit l'image de l'application, **sans démon Docker ni privilège** (sur GitLab Domestik, le job tourne sous gVisor). Job `domestik:build`.
+
+- **Dockerfile présent** : kaniko (fork maintenu `osscontainertools/kaniko`) construit l'image sans la pousser et l'écrit dans `image.tar`.
+- **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
+
+Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `image.tar` ou `image.ref`, sans reconstruire.
+
+## Entrées
+
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| `stage` | string | `build` | GitLab seulement : stage du job `domestik:build`. |
+| `context` | string | `.` | Répertoire de build, relatif à la racine du dépôt. |
+| `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile, relatif à la racine du dépôt. |
+| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. |
+
+## Sorties
+
+| Fichier | Quand | Contenu |
+|---|---|---|
+| `image.tar` | stratégie `dockerfile` | archive de l'image (kaniko `--no-push --tar-path`) |
+| `image.ref` | stratégie `buildpack` | `<DOMESTIK_IMAGE>@sha256:…` de l'image temporaire |
+
+Sur GitLab, ce sont des artifacts du job (1 jour), lus par `domestik:push`.
+
+## Variables et secrets
+
+| Variable | Secret | Usage |
+|---|---|---|
+| `DOMESTIK_IMAGE` | non | dépôt de l'image dans Harbor (`<registre>/<projet>/<dépôt>`) |
+| `DOMESTIK_REGISTRY` | non | registre Harbor (buildpacks seulement) |
+| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (buildpacks seulement) |
+| `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot (buildpacks seulement) |
+
+Posées par Domestik dans les variables CI du projet (GitLab) ou les variables et secrets Actions (GitHub).
+
+## Exemple GitLab
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/build@1
+```
+
+## Exemple GitHub
+
+```yaml github
+name: ci
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: domestik-io/domestik-ci/actions/build@v1
+```
+
+## Surcharger
+
+Dockerfile ailleurs qu'à la racine, ou buildpacks imposés malgré un Dockerfile :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/build@1
+    inputs:
+      context: app
+      dockerfile: app/Dockerfile.prod
+```
+
+```yaml github
+name: ci
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: domestik-io/domestik-ci/actions/build@v1
+        with:
+          strategy: buildpack
+```
+
+Pour utiliser un autre outil de build, remplacez `domestik:build` par votre job, à condition de laisser `image.tar` (archive docker ou OCI) ou `image.ref` pour `domestik:push`. Voir [le guide de surcharge](../guide-surcharge.md).
+
+## Compatibilité
+
+| Plateforme | Support | Notes |
+|---|---|---|
+| GitLab Domestik | oui | runner Domestik, sous gVisor |
+| GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
+| GitHub | oui | runner avec Docker (runners hébergés par GitHub : oui) |
+| Gitea / Forgejo | oui | actions GitHub (Forgejo Actions), runner avec Docker |

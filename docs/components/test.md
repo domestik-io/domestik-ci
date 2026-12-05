@@ -1,0 +1,92 @@
+# test
+
+## Rôle
+
+Lance les tests de la stack du dépôt. Job `domestik:test` ; un échec bloque le merge (check `domestik / status`).
+
+| Stack | Commande par défaut |
+|---|---|
+| `node` | `npm ci` (ou `npm install` sans `package-lock.json`), puis `npm test` |
+| `python` | `pip install -r requirements.txt` (ou `pip install .` avec seulement `pyproject.toml`), puis `pytest` |
+| `php` | `composer install`, puis `vendor/bin/phpunit` |
+| `go` | `go test ./...` |
+
+| Stack | Détectée par | Image (GitLab et GitHub) |
+|---|---|---|
+| `go` | `go.mod` | `golang:1.26` |
+| `php` | `composer.json` | `composer:2` |
+| `python` | `requirements.txt` ou `pyproject.toml` | `python:3.12` |
+| `node` | `package.json` | `node:22` |
+
+L'ordre de détection départage les dépôts mixtes : un projet Laravel (`composer.json` et `package.json`) est détecté `php`.
+
+## Entrées
+
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| `stage` | string | `test` | GitLab seulement : stage du job `domestik:test`. |
+| `stack` | `auto` \| `node` \| `python` \| `php` \| `go` | `auto` | Stack du dépôt ; `auto` la détecte. |
+| `script` | string | vide | Commande qui remplace la commande de test par défaut, exécutée par `sh -e` à la racine du dépôt. |
+| `image` | string | vide | Image du job ; vide pour l'image de la stack (tableau ci-dessus). |
+
+## Sorties
+
+Aucune. Le job échoue si la commande échoue.
+
+## Variables et secrets
+
+Aucun.
+
+## Exemple GitLab
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/test@1
+```
+
+## Exemple GitHub
+
+```yaml github
+name: ci
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: domestik-io/domestik-ci/actions/test@v1
+```
+
+## Surcharger
+
+Changer la commande ou l'image par les entrées :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/test@1
+    inputs:
+      script: npm ci && npm run test:unit -- --coverage
+      image: node:24
+```
+
+Sur GitLab, le job peut aussi être surchargé par son nom, `domestik:test` : les clés redéfinies dans votre fichier remplacent celles du composant (ici, un service et un délai) :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/test@1
+"domestik:test":
+  timeout: 20m
+  services:
+    - postgres:17
+```
+
+Pour le remplacer entièrement, retirez l'include et écrivez votre propre job. Voir [le guide de surcharge](../guide-surcharge.md).
+
+## Compatibilité
+
+| Plateforme | Support | Notes |
+|---|---|---|
+| GitLab Domestik | oui | runner Domestik, sous gVisor |
+| GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
+| GitHub | oui | runner avec Docker (runners hébergés par GitHub : oui) |
+| Gitea / Forgejo | oui | actions GitHub (Forgejo Actions), runner avec Docker |

@@ -1,61 +1,141 @@
 #!/usr/bin/env bats
-# Tests de scripts/lib.sh, la bibliothèque commune des scripts de composants.
+# Tests de scripts/lib.sh, la bibliothèque commune (sh POSIX) des scripts de composants.
 
-bats_require_minimum_version 1.5.0
+load helpers/common
 
 setup() {
-  LIB="$BATS_TEST_DIRNAME/../scripts/lib.sh"
+  common_setup
+  LIB="$SCRIPTS/lib.sh"
+}
+
+# lib CODE : source lib.sh puis exécute CODE, sous le shell testé.
+lib() {
+  run --separate-stderr $SH -c ". '$LIB'; $1"
 }
 
 @test "log writes a prefixed line to stderr only" {
-  run --separate-stderr bash -c ". '$LIB'; log 'bonjour'"
+  lib "log 'bonjour'"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ "$stderr" = "[domestik] bonjour" ]
 }
 
 @test "die prints an error and exits 1" {
-  run --separate-stderr bash -c ". '$LIB'; die 'raté'; echo jamais"
+  lib "die 'raté'; echo jamais"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
   [ "$stderr" = "[domestik] ERREUR: raté" ]
 }
 
 @test "need_env fails on a missing variable and names it" {
-  run --separate-stderr bash -c "unset DOMESTIK_IMAGE; . '$LIB'; need_env DOMESTIK_IMAGE"
+  lib "need_env DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"DOMESTIK_IMAGE"* ]]
 }
 
 @test "need_env fails on an empty variable" {
-  run --separate-stderr bash -c "DOMESTIK_IMAGE= ; . '$LIB'; need_env DOMESTIK_IMAGE"
+  DOMESTIK_IMAGE= lib "need_env DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"DOMESTIK_IMAGE"* ]]
 }
 
 @test "need_env never prints the value of a variable" {
-  run --separate-stderr bash -c "export DOMESTIK_REGISTRY_PASSWORD=s3cr3t; unset DOMESTIK_IMAGE; . '$LIB'; need_env DOMESTIK_REGISTRY_PASSWORD DOMESTIK_IMAGE"
+  export DOMESTIK_REGISTRY_PASSWORD=s3cr3t
+  lib "need_env DOMESTIK_REGISTRY_PASSWORD DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
   [[ "$stderr" != *"s3cr3t"* ]]
   [[ "$output" != *"s3cr3t"* ]]
 }
 
 @test "need_env succeeds when every variable is set" {
-  run bash -c "export DOMESTIK_IMAGE=r/p DOMESTIK_REGISTRY=r; . '$LIB'; need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY && echo ok"
+  export DOMESTIK_IMAGE=r/p DOMESTIK_REGISTRY=r
+  lib "need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY && echo ok"
   [ "$status" -eq 0 ]
   [ "$output" = "ok" ]
 }
 
+@test "need_env rejects an invalid variable name" {
+  lib 'need_env "X; echo pwned"'
+  [ "$status" -eq 1 ]
+  [[ "$output" != *pwned* ]]
+}
+
 @test "need_cmd fails on a missing command and names it" {
-  run --separate-stderr bash -c ". '$LIB'; need_cmd domestik-outil-absent"
+  lib "need_cmd domestik-outil-absent"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"domestik-outil-absent"* ]]
 }
 
-@test "lib enables errexit, nounset and pipefail" {
-  run bash -c ". '$LIB'; echo \"\$-\"; set -o | grep -E '^pipefail[[:space:]]+on'"
+@test "lib enables errexit and nounset" {
+  lib 'echo "$-"'
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == *e* ]]
-  [[ "${lines[0]}" == *u* ]]
-  [[ "${lines[1]}" == pipefail* ]]
+  [[ "$output" == *e* ]]
+  [[ "$output" == *u* ]]
+}
+
+@test "lib enables pipefail when the shell supports it" {
+  if ! $SH -c 'set -o pipefail' 2>/dev/null; then skip "pipefail absent de $SH"; fi
+  lib 'false | true; echo jamais'
+  [ "$status" -ne 0 ]
+  [[ "$output" != *jamais* ]]
+}
+
+@test "input reads INPUT_<NAME> with a default" {
+  export INPUT_CONTEXT=app
+  lib 'printf "%s|%s\n" "$(input context .)" "$(input strategy auto)"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "app|auto" ]
+}
+
+@test "input without default fails when the input is empty" {
+  lib 'input tag'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"tag"* ]]
+}
+
+@test "output writes name=value for GitHub by default" {
+  export DOMESTIK_OUTPUT="$WORK/out"
+  lib 'output digest sha256:abc'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WORK/out")" = "digest=sha256:abc" ]
+}
+
+@test "output writes DOMESTIK_<NAME> in dotenv format for GitLab" {
+  export DOMESTIK_OUTPUT="$WORK/push.env" DOMESTIK_OUTPUT_FORMAT=dotenv
+  lib 'output digest sha256:abc'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WORK/push.env")" = "DOMESTIK_DIGEST=sha256:abc" ]
+}
+
+@test "detect_stack finds each stack and prefers php over node" {
+  for f in go.mod composer.json requirements.txt pyproject.toml package.json; do
+    rm -rf "$WORK/p" && mkdir -p "$WORK/p" && touch "$WORK/p/$f"
+    lib "cd '$WORK/p' && detect_stack"
+    [ "$status" -eq 0 ]
+    case "$f" in
+      go.mod) [ "$output" = go ] ;;
+      composer.json) [ "$output" = php ] ;;
+      package.json) [ "$output" = node ] ;;
+      *) [ "$output" = python ] ;;
+    esac
+  done
+  rm -rf "$WORK/p" && mkdir -p "$WORK/p" && touch "$WORK/p/package.json" "$WORK/p/composer.json"
+  lib "cd '$WORK/p' && detect_stack"
+  [ "$output" = php ]
+}
+
+@test "detect_stack fails clearly when nothing is recognised" {
+  lib "detect_stack"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"stack"* ]]
+}
+
+@test "registry_auth writes a docker config without printing the password" {
+  export DOMESTIK_REGISTRY=harbor.example.com DOMESTIK_REGISTRY_USER='robot$p+push' DOMESTIK_REGISTRY_PASSWORD=s3cr3t
+  lib "registry_auth '$WORK/docker'"
+  [ "$status" -eq 0 ]
+  [[ "$output$stderr" != *s3cr3t* ]]
+  run jq -r '.auths["harbor.example.com"].auth' "$WORK/docker/config.json"
+  [ "$(printf '%s' "$output" | base64 -d)" = 'robot$p+push:s3cr3t' ]
+  [ "$(ls -l "$WORK/docker/config.json" | cut -c1-10)" = "-rw-------" ]
 }

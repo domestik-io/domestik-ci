@@ -15,6 +15,7 @@ concurrency:
 env:
   ACTIONLINT_VERSION: v1.7.12
   CHECK_JSONSCHEMA_VERSION: 0.40.0
+  CRANE_VERSION: v0.22.1
 
 jobs:
   scripts:
@@ -26,14 +27,31 @@ jobs:
         with:
           persist-credentials: false
 
-      # shellcheck est préinstallé sur ubuntu-24.04 ; bats 1.10 via apt.
-      - name: Install bats
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bats
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # shellcheck, jq, yq et python3 sont préinstallés sur ubuntu-24.04 ; bats et busybox via apt ;
+      # crane (registre local des tests de push) via go install.
+      - name: Install bats, busybox and crane
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bats busybox
+          go install "github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"
+
+      - name: Generated GitLab components are up to date
+        run: make check-generated
 
       - name: shellcheck
         run: make shellcheck
 
-      - name: bats
+      - name: bats (sh)
+        run: make bats
+
+      # Le shell des images kaniko et crane (-debug) est celui de busybox.
+      - name: bats (busybox sh)
+        env:
+          DOMESTIK_TEST_SHELL: busybox sh
         run: make bats
 
   go:

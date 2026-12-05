@@ -1,0 +1,246 @@
+# Généré par make generate depuis gitlab/build.yml et scripts/build.sh : ne pas modifier ici.
+# Source du composant build (voir tools/gentemplates) : construction de l'image, sans privilège.
+spec:
+  description: "Construit l'image : kaniko si un Dockerfile existe, sinon buildpacks Paketo. Documentation : docs/components/build.md"
+  inputs:
+    stage:
+      default: build
+      description: Stage du job domestik:build.
+    context:
+      default: "."
+      description: Répertoire de build, relatif à la racine du dépôt.
+    dockerfile:
+      default: Dockerfile
+      description: Chemin du Dockerfile, relatif à la racine du dépôt.
+    strategy:
+      default: auto
+      options: [auto, dockerfile, buildpack]
+      description: "auto : kaniko si le Dockerfile existe, sinon buildpacks."
+---
+"domestik:build":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: $DOMESTIK_BUILD_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_CONTEXT: $[[ inputs.context ]]
+    INPUT_DOCKERFILE: $[[ inputs.dockerfile ]]
+    INPUT_STRATEGY: $[[ inputs.strategy ]]
+    INPUT_BUILD_ID: $CI_PIPELINE_ID
+    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
+  rules:
+    - if: $INPUT_STRATEGY == "dockerfile"
+      variables:
+        DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    - if: $INPUT_STRATEGY == "auto"
+      exists: ["$[[ inputs.dockerfile ]]"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    - when: on_success
+  script:
+    - |
+      # Composant build : construit l'image du dépôt, sans démon ni privilège.
+      #
+      # Entrées :
+      #   context     répertoire de build, relatif à la racine du dépôt (défaut .)
+      #   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut Dockerfile)
+      #   strategy    auto|dockerfile|buildpack (défaut auto : Dockerfile présent -> kaniko, sinon CNB)
+      #   build_id    identifiant unique du build (pipeline ou run), obligatoire pour buildpack
+      # Sorties (fichiers du répertoire de travail, lus par le composant push) :
+      #   dockerfile  image.tar : archive de l'image (kaniko --no-push --tar-path), rien n'est poussé
+      #   buildpack   image.ref : <image>@<digest>. lifecycle creator ne sait que pousser : l'image est
+      #               poussée sous le tag temporaire build-<build_id>, que push recopie par digest
+      #               (tags build-* à nettoyer par une règle de rétention Harbor).
+      # Variables : DOMESTIK_IMAGE ; pour buildpack, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER,
+      # DOMESTIK_REGISTRY_PASSWORD.
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] ERREUR: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "nom de variable invalide : $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "nom de variable invalide : $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} absente ou vide"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "commande ${_cmd} introuvable dans le PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "entrée $1 obligatoire ($_var vide)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack non reconnue : ni go.mod, ni composer.json, ni requirements.txt/pyproject.toml, ni package.json (entrée stack ou script)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "stack inconnue : $_stack (auto, node, python, php ou go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "commande personnalisée : $1"
+        sh -ec "$1"
+      }
+      # --- fin de scripts/lib.sh ---
+
+      need_env DOMESTIK_IMAGE
+      root="$(pwd)"
+      context="$(input context .)"
+      dockerfile="$(input dockerfile Dockerfile)"
+      strategy="$(input strategy auto)"
+
+      [ -d "$context" ] || die "répertoire de build introuvable : $context"
+      context_abs="$(cd "$context" && pwd)"
+
+      case "$strategy" in
+        auto)
+          if [ -f "$dockerfile" ]; then strategy=dockerfile; else strategy=buildpack; fi
+          log "stratégie auto : $strategy"
+          ;;
+        dockerfile)
+          [ -f "$dockerfile" ] || die "stratégie dockerfile, mais Dockerfile introuvable : $dockerfile"
+          ;;
+        buildpack) ;;
+        *) die "stratégie inconnue : $strategy (auto, dockerfile ou buildpack)" ;;
+      esac
+
+      rm -f "$root/image.tar" "$root/image.ref"
+
+      if [ "$strategy" = dockerfile ]; then
+        need_cmd executor
+        log "kaniko : $dockerfile, contexte $context"
+        executor \
+          --context="dir://$context_abs" \
+          --dockerfile="$root/$dockerfile" \
+          --destination="$DOMESTIK_IMAGE:build" \
+          --no-push \
+          --tar-path="$root/image.tar"
+        [ -f "$root/image.tar" ] || die "kaniko n'a pas produit image.tar"
+        log "image construite : image.tar"
+        exit 0
+      fi
+
+      build_id="$(input build_id)"
+      case "$build_id" in
+        *[!A-Za-z0-9_.-]*) die "build_id invalide : $build_id" ;;
+      esac
+      creator="$(command -v creator || echo /cnb/lifecycle/creator)"
+      [ -x "$creator" ] || die "lifecycle creator introuvable (image du builder Paketo attendue)"
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      registry_auth "$work/docker"
+      ref="$DOMESTIK_IMAGE:build-$build_id"
+      log "buildpacks : contexte $context, image temporaire $ref"
+      DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$creator" \
+        -app="$context_abs" \
+        -layers="$work/layers" \
+        -report="$work/report.toml" \
+        "$ref"
+      digest="$(sed -n 's/^[[:space:]]*digest[[:space:]]*=[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "$work/report.toml" | head -n 1)"
+      [ -n "$digest" ] || die "digest absent du rapport de lifecycle ($ref)"
+      printf '%s@%s\n' "$DOMESTIK_IMAGE" "$digest" >"$root/image.ref"
+      log "image construite : $DOMESTIK_IMAGE@$digest (image.ref)"
+  artifacts:
+    paths: [image.tar, image.ref]
+    expire_in: 1 day

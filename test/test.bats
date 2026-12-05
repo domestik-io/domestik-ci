@@ -1,0 +1,72 @@
+#!/usr/bin/env bats
+# Tests de scripts/test.sh : commande de test par stack, remplaçable par l'entrée script.
+
+load helpers/common
+
+setup() {
+  common_setup
+  stub npm; stub pip; stub pytest; stub composer; stub go
+  mkdir -p vendor/bin && printf '#!/bin/sh\nprintf "%%s\\n" "phpunit${*:+ $*}" >>"$CALLS"\n' >vendor/bin/phpunit && chmod +x vendor/bin/phpunit
+}
+
+@test "test uses stack default command" {
+  touch package.json package-lock.json
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'npm ci\nnpm test')" ]
+}
+
+@test "test node without lockfile uses npm install" {
+  touch package.json
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'npm install\nnpm test')" ]
+}
+
+@test "test python installs requirements then runs pytest" {
+  touch requirements.txt
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npytest')" ]
+}
+
+@test "test php runs composer install then phpunit" {
+  touch composer.json
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'composer install --no-interaction --no-progress\nphpunit')" ]
+}
+
+@test "test go runs go test" {
+  touch go.mod
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "go test ./..." ]
+}
+
+@test "test stack input wins over detection" {
+  touch package.json
+  INPUT_STACK=go run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "go test ./..." ]
+}
+
+@test "test script input overrides default" {
+  touch package.json
+  INPUT_SCRIPT='npm run test:unit -- --ci' run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "npm run test:unit -- --ci" ]
+}
+
+@test "test fails when the test command fails" {
+  touch go.mod
+  stub go 3
+  run_script test
+  [ "$status" -ne 0 ]
+}
+
+@test "test rejects an unknown stack" {
+  INPUT_STACK=ruby run_script test
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *ruby* ]]
+}

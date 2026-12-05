@@ -1,0 +1,21 @@
+name: domestik test
+description: "Tests de la stack. Documentation : docs/components/test.md"
+inputs:
+  stack:
+    description: "Stack du dépôt : auto (détection), node, python, php ou go."
+    default: auto
+  script:
+    description: Commande qui remplace la commande de test par défaut de la stack.
+    default: ""
+  image:
+    description: Image du job ; vide pour l'image de la stack.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        INPUT_STACK: ${{ inputs.stack }}
+        INPUT_SCRIPT: ${{ inputs.script }}
+        INPUT_IMAGE: ${{ inputs.image }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" test

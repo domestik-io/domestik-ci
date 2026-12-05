@@ -1,0 +1,28 @@
+# Source du composant push (voir tools/gentemplates) : envoi de l'image dans Harbor avec crane.
+spec:
+  description: "Pousse l'image construite par domestik:build vers $DOMESTIK_IMAGE:<tag> et publie son digest. Documentation : docs/components/push.md"
+  inputs:
+    stage:
+      default: build
+      description: Stage du job domestik:push.
+    tag:
+      default: dev-$CI_COMMIT_SHORT_SHA
+      description: Tag de l'image dans Harbor (variables CI acceptées).
+---
+"domestik:push":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image CRANE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:build"
+      artifacts: true
+  variables:
+    INPUT_TAG: $[[ inputs.tag ]]
+    DOMESTIK_OUTPUT: push.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  script:
+    - "@@script push@@"
+  artifacts:
+    reports:
+      dotenv: push.env

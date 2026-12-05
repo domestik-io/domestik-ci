@@ -1,0 +1,64 @@
+# Source du composant test (voir tools/gentemplates) : Tests de la stack.
+spec:
+  description: "Tests de la stack. Documentation : docs/components/test.md"
+  inputs:
+    stage:
+      default: test
+      description: Stage du job domestik:test.
+    stack:
+      default: auto
+      options: [auto, node, python, php, go]
+      description: "Stack du dépôt ; auto la détecte (go.mod, composer.json, requirements.txt ou pyproject.toml, package.json)."
+    script:
+      default: ""
+      description: Commande qui remplace la commande de test par défaut de la stack.
+    image:
+      default: ""
+      description: Image du job ; vide pour l'image de la stack.
+---
+"domestik:test":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    INPUT_SCRIPT: $[[ inputs.script ]]
+    INPUT_IMAGE: $[[ inputs.image ]]
+    # Aucune stack reconnue : le script échoue avec un message clair.
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $INPUT_IMAGE
+      variables:
+        DOMESTIK_STACK_IMAGE: $INPUT_IMAGE
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script test@@"

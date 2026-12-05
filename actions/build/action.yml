@@ -1,0 +1,22 @@
+name: domestik build
+description: "Construit l'image sans privilège : kaniko si un Dockerfile existe, sinon buildpacks Paketo. Documentation : docs/components/build.md"
+inputs:
+  context:
+    description: Répertoire de build, relatif à la racine du dépôt.
+    default: "."
+  dockerfile:
+    description: Chemin du Dockerfile, relatif à la racine du dépôt.
+    default: Dockerfile
+  strategy:
+    description: "auto (kaniko si le Dockerfile existe, sinon buildpacks), dockerfile ou buildpack."
+    default: auto
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        INPUT_CONTEXT: ${{ inputs.context }}
+        INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
+        INPUT_STRATEGY: ${{ inputs.strategy }}
+        INPUT_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" build

@@ -1,0 +1,58 @@
+#!/bin/sh
+# shellcheck shell=sh
+# Composant lint : lance le linter de la stack s'il est configuré, sinon ne fait rien.
+#
+# Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
+# Commandes par défaut :
+#   node    npm ci (npm install sans package-lock.json), puis npm run lint --if-present
+#   python  si ruff est déclaré (requirements*.txt ou pyproject.toml) : installation des
+#           dépendances, puis python -m ruff check .
+#   php     si composer.json définit un script lint : composer install, puis composer run-script lint
+#   go      go vet ./...
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+script="$(input script "")"
+if [ -n "$script" ]; then
+  run_user_script "$script"
+  exit 0
+fi
+
+none() {
+  log "aucun linter configuré pour la stack $1 : $2 (rien à faire)"
+  exit 0
+}
+
+stack="$(resolve_stack)"
+log "lint de la stack $stack"
+case "$stack" in
+  node)
+    if [ -f package-lock.json ]; then npm ci; else npm install; fi
+    npm run lint --if-present
+    ;;
+  python)
+    # shellcheck disable=SC2046 # liste de fichiers volontairement découpée
+    if ! grep -Eiqs '(^|[^a-z0-9_-])ruff([^a-z0-9_-]|$)' $(ls requirements*.txt pyproject.toml 2>/dev/null); then
+      none python "ruff n'est déclaré ni dans requirements*.txt ni dans pyproject.toml"
+    fi
+    if [ -f requirements.txt ]; then
+      pip install -r requirements.txt
+    elif [ -f pyproject.toml ]; then
+      pip install .
+    fi
+    python -m ruff check .
+    ;;
+  php)
+    scripts_list="$(mktemp)"
+    composer run-script --list >"$scripts_list" 2>/dev/null || true
+    has_lint=no
+    if grep -Eq '^[[:space:]]*lint([[:space:]]|$)' "$scripts_list"; then has_lint=yes; fi
+    rm -f "$scripts_list"
+    [ "$has_lint" = yes ] || none php "composer.json ne définit pas de script lint"
+    composer install --no-interaction --no-progress
+    composer run-script lint
+    ;;
+  go)
+    go vet ./...
+    ;;
+esac

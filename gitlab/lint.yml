@@ -1,0 +1,64 @@
+# Source du composant lint (voir tools/gentemplates) : Lint de la stack (sans effet si aucun linter n'est configuré).
+spec:
+  description: "Lint de la stack (sans effet si aucun linter n'est configuré). Documentation : docs/components/lint.md"
+  inputs:
+    stage:
+      default: test
+      description: Stage du job domestik:lint.
+    stack:
+      default: auto
+      options: [auto, node, python, php, go]
+      description: "Stack du dépôt ; auto la détecte (go.mod, composer.json, requirements.txt ou pyproject.toml, package.json)."
+    script:
+      default: ""
+      description: Commande qui remplace le lint par défaut de la stack.
+    image:
+      default: ""
+      description: Image du job ; vide pour l'image de la stack.
+---
+"domestik:lint":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    INPUT_SCRIPT: $[[ inputs.script ]]
+    INPUT_IMAGE: $[[ inputs.image ]]
+    # Aucune stack reconnue : le script échoue avec un message clair.
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $INPUT_IMAGE
+      variables:
+        DOMESTIK_STACK_IMAGE: $INPUT_IMAGE
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "auto"
+      exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script lint@@"

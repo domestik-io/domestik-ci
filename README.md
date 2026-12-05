@@ -7,18 +7,31 @@ Spec : `domestik-docs/docs/superpowers/plans/2026-12-05-sp02-git-ci-design.md` (
 ## Organisation
 
 ```
-scripts/                    logique des composants (bash, set -euo pipefail), commune aux plateformes
-scripts/lib.sh              log, die, need_env (variables DOMESTIK_*), need_cmd
-templates/<composant>.yml   composants GitLab CI/CD Catalog (en-tête spec: inputs:, puis jobs domestik:*)
-actions/<composant>/        actions composites GitHub (action.yml), qui appellent les mêmes scripts
+scripts/<composant>.sh      logique des composants (sh POSIX), commune aux plateformes
+scripts/lib.sh              log, die, need_env, need_cmd, input, output, detect_stack, registry_auth
+scripts/gh-run.sh           GitHub/Forgejo : lance un composant dans son image de job (docker run)
+images.env                  images des jobs, épinglées : une seule source pour GitLab et GitHub
+gitlab/<composant>.yml      sources des composants GitLab (marqueurs @@script et @@image)
+templates/<composant>.yml   composants GitLab CI/CD Catalog, GÉNÉRÉS par make generate : ne pas modifier
+actions/<composant>/        actions composites GitHub (action.yml), qui appellent gh-run.sh
 .github/workflows/          CI de ce dépôt, release-please ; plus tard les reusable workflows des flows
 docs/components/<nom>.md    une page par composant, obligatoire (modèle : docs/_template.md)
 docs/guide-surcharge.md     surcharger ou remplacer un composant
 tools/doccheck/             contrôle de la documentation et extraction des exemples
-test/*.bats                 tests des scripts (bats-core)
+tools/gentemplates/         génération de templates/ depuis gitlab/, scripts/ et images.env
+test/*.bats                 tests des scripts (bats-core), stubs et faux services dans test/helpers/
 ```
 
-Un composant = un nom, présent dans `templates/` (GitLab), dans `actions/` (GitHub), ou dans les deux.
+Un composant = un nom, présent dans `templates/` (GitLab), dans `actions/` (GitHub), ou dans les deux. Composants livrés : `lint`, `test`, `build`, `push`, `scan`.
+
+## Un script, deux plateformes
+
+La logique d'un composant est un seul script, `scripts/<composant>.sh`, qui tourne dans la même image de job (`images.env`) sur les deux plateformes :
+
+- **GitLab** : un job ne voit que le dépôt du client. `make generate` recopie donc le script, avec `lib.sh`, dans le composant publié `templates/<composant>.yml`. La CI échoue si `templates/` n'est pas à jour (`make check-generated`), et un test bats lance le script extrait du composant.
+- **GitHub, Forgejo** : l'action appelle `scripts/gh-run.sh`, qui lance le script dans l'image de job avec `docker run` (le dépôt du client sur `/workspace`). Le runner doit avoir Docker.
+
+Les scripts sont en **sh POSIX** (`shellcheck shell=sh`, POSIX strict) : les images kaniko et crane (`-debug`) n'ont que le sh de busybox. La CI lance les tests bats sous `sh` et sous `busybox sh`. Entrées : variables `INPUT_<NOM>` ; configuration : variables `DOMESTIK_*` posées par l'opérateur ; sorties : `$DOMESTIK_OUTPUT` (`$GITHUB_OUTPUT`, ou dotenv GitLab `DOMESTIK_<NOM>`).
 
 ## Documentation obligatoire
 
@@ -33,15 +46,16 @@ Les blocs ```` ```yaml gitlab ```` et ```` ```yaml github ```` sont des exemples
 
 ## Contrôles en local
 
-Outils : `go`, `shellcheck`, `bats-core` (≥ 1.5), `actionlint`, `check-jsonschema`.
+Outils : `go`, `shellcheck`, `bats-core` (≥ 1.5), `actionlint`, `check-jsonschema`, `crane`, `jq`, `yq`, `python3`.
 
 ```bash
-brew install shellcheck bats-core actionlint check-jsonschema
+brew install shellcheck bats-core actionlint check-jsonschema crane jq yq
 ```
 
 ```bash
 make check     # tout, dans l'ordre de la CI
-make help      # les cibles une à une : shellcheck, bats, test, doccheck, lint-gitlab, lint-github
+make generate  # régénère templates/ après une modification de gitlab/, scripts/ ou images.env
+make help      # les cibles une à une
 ```
 
 `make` force `GOWORK=off` : un `go.work` dans un répertoire parent ne capte pas ce module.

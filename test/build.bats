@@ -1,0 +1,86 @@
+#!/usr/bin/env bats
+# Tests de scripts/build.sh : kaniko si un Dockerfile existe, sinon buildpacks (CNB).
+# kaniko (executor) et lifecycle (creator) sont des stubs qui enregistrent leurs arguments.
+
+load helpers/common
+
+setup() {
+  common_setup
+  export DOMESTIK_IMAGE=harbor.example.com/acme-shop/shop
+  export DOMESTIK_REGISTRY=harbor.example.com DOMESTIK_REGISTRY_USER='robot$acme-shop+push' DOMESTIK_REGISTRY_PASSWORD=s3cr3t
+  stub_script executor 'for a; do case "$a" in --tar-path=*) : >"${a#--tar-path=}";; esac; done'
+  # creator écrit le rapport demandé (-report=…), comme lifecycle.
+  stub_script creator 'for a; do case "$a" in -report=*) printf "[image]\n  tags = []\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";; esac; done'
+}
+
+@test "build auto picks dockerfile when present" {
+  touch Dockerfile
+  run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--no-push"
+  called "^executor .*--tar-path=$WORK/image.tar"
+  called "^executor .*--context=dir://$WORK( |$)"
+  called "^executor .*--dockerfile=$WORK/Dockerfile( |$)"
+  called "^executor .*--destination=$DOMESTIK_IMAGE:build( |$)"
+  ! called '^creator'
+  [ -f image.tar ]
+  [ ! -e image.ref ]
+}
+
+@test "build auto picks buildpack without dockerfile" {
+  touch package.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^creator .*-app=$WORK( |$)"
+  called "^creator .* $DOMESTIK_IMAGE:build-42$"
+  ! called '^executor'
+  [ "$(cat image.ref)" = "$DOMESTIK_IMAGE@sha256:$(printf '%064d' 7)" ]
+  [ ! -e image.tar ]
+}
+
+@test "build buildpack never prints the registry password" {
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  [[ "$output$stderr$(cat "$CALLS")" != *s3cr3t* ]]
+}
+
+@test "build buildpack requires a build id" {
+  run_script build
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *build_id* ]]
+}
+
+@test "build honours context, dockerfile and strategy inputs" {
+  mkdir -p app docker && touch docker/app.Dockerfile
+  INPUT_CONTEXT=app INPUT_DOCKERFILE=docker/app.Dockerfile INPUT_STRATEGY=dockerfile run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--context=dir://$WORK/app( |$)"
+  called "^executor .*--dockerfile=$WORK/docker/app.Dockerfile( |$)"
+}
+
+@test "build strategy buildpack ignores an existing Dockerfile" {
+  touch Dockerfile
+  INPUT_STRATEGY=buildpack INPUT_BUILD_ID=7 run_script build
+  [ "$status" -eq 0 ]
+  called '^creator'
+  ! called '^executor'
+}
+
+@test "build strategy dockerfile fails without a Dockerfile" {
+  INPUT_STRATEGY=dockerfile run_script build
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *Dockerfile* ]]
+}
+
+@test "build replaces a stale output of the other strategy" {
+  touch Dockerfile image.ref
+  run_script build
+  [ "$status" -eq 0 ]
+  [ ! -e image.ref ]
+}
+
+@test "build rejects an unknown strategy" {
+  INPUT_STRATEGY=docker run_script build
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *docker* ]]
+}

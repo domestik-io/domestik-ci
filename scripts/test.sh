@@ -1,0 +1,42 @@
+#!/bin/sh
+# shellcheck shell=sh
+# Composant test : lance les tests de la stack du dépôt.
+#
+# Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
+# Commandes par défaut :
+#   node    npm ci (npm install sans package-lock.json), puis npm test
+#   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis pytest
+#   php     composer install, puis vendor/bin/phpunit
+#   go      go test ./...
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+script="$(input script "")"
+if [ -n "$script" ]; then
+  run_user_script "$script"
+  exit 0
+fi
+
+stack="$(resolve_stack)"
+log "tests de la stack $stack"
+case "$stack" in
+  node)
+    if [ -f package-lock.json ]; then npm ci; else npm install; fi
+    npm test
+    ;;
+  python)
+    if [ -f requirements.txt ]; then
+      pip install -r requirements.txt
+    elif [ -f pyproject.toml ]; then
+      pip install .
+    fi
+    pytest
+    ;;
+  php)
+    composer install --no-interaction --no-progress
+    vendor/bin/phpunit
+    ;;
+  go)
+    go test ./...
+    ;;
+esac

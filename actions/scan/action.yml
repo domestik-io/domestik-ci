@@ -1,0 +1,17 @@
+name: domestik scan
+description: "Scanne l'image poussée avec le Trivy de Harbor ; rapport seul par défaut. Documentation : docs/components/scan.md"
+inputs:
+  digest:
+    description: Digest (sha256:…) de l'image à scanner, en général la sortie digest de domestik push.
+    required: true
+  block_on:
+    description: "none (rapport seul) ou critical (échoue sur une vulnérabilité Critical corrigeable)."
+    default: none
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        INPUT_DIGEST: ${{ inputs.digest }}
+        INPUT_BLOCK_ON: ${{ inputs.block_on }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" scan
