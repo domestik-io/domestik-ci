@@ -26,7 +26,7 @@ generate: ## Régénère les composants GitLab (templates/) depuis gitlab/, scri
 check-generated: ## Échoue si templates/ n'est pas à jour (make generate oublié)
 	go run ./tools/gentemplates -check .
 
-shellcheck: ## shellcheck sur scripts/*.sh (dialecte busybox : sh POSIX des images de job)
+shellcheck: ## shellcheck sur scripts/*.sh (sh POSIX strict : busybox sh des images de job)
 	@shopt -s nullglob; files=(scripts/*.sh); \
 	if [ $${#files[@]} -eq 0 ]; then echo "shellcheck : aucun script"; \
 	else shellcheck -x "$${files[@]}" && echo "shellcheck : $${#files[@]} script(s) OK"; fi

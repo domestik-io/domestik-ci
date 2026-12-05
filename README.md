@@ -31,7 +31,7 @@ La logique d'un composant est un seul script, `scripts/<composant>.sh`, qui tour
 - **GitLab** : un job ne voit que le dépôt du client. `make generate` recopie donc le script, avec `lib.sh`, dans le composant publié `templates/<composant>.yml`. La CI échoue si `templates/` n'est pas à jour (`make check-generated`), et un test bats lance le script extrait du composant.
 - **GitHub, Forgejo** : l'action appelle `scripts/gh-run.sh`, qui lance le script dans l'image de job avec `docker run` (le dépôt du client sur `/workspace`). Le runner doit avoir Docker.
 
-Les scripts sont en **sh POSIX** (`shellcheck shell=busybox`) : les images kaniko et crane (`-debug`) n'ont que le sh de busybox. La CI lance les tests bats sous `sh` et sous `busybox sh`. Entrées : variables `INPUT_<NOM>` ; configuration : variables `DOMESTIK_*` posées par l'opérateur ; sorties : `$DOMESTIK_OUTPUT` (`$GITHUB_OUTPUT`, ou dotenv GitLab `DOMESTIK_<NOM>`).
+Les scripts sont en **sh POSIX** (`shellcheck shell=sh`, POSIX strict) : les images kaniko et crane (`-debug`) n'ont que le sh de busybox. La CI lance les tests bats sous `sh` et sous `busybox sh`. Entrées : variables `INPUT_<NOM>` ; configuration : variables `DOMESTIK_*` posées par l'opérateur ; sorties : `$DOMESTIK_OUTPUT` (`$GITHUB_OUTPUT`, ou dotenv GitLab `DOMESTIK_<NOM>`).
 
 ## Documentation obligatoire
 

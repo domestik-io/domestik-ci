@@ -15,13 +15,13 @@ func fakeScripts(files map[string]string) func(string) (string, error) {
 	}
 }
 
-var lib = "#!/bin/sh\n# shellcheck shell=busybox\n# commentaire de lib\nset -eu\nlog() { echo \"$*\" >&2; }\n"
+var lib = "#!/bin/sh\n# shellcheck shell=sh\n# commentaire de lib\nset -eu\nlog() { echo \"$*\" >&2; }\n"
 
 func TestRender_InlinesScriptWithLib(t *testing.T) {
 	src := "spec:\n  inputs:\n    stage:\n      default: build\n---\n\"domestik:hello\":\n  script:\n    - \"@@script hello@@\"\n"
 	scripts := fakeScripts(map[string]string{
 		"lib":   lib,
-		"hello": "#!/bin/sh\n# shellcheck shell=busybox\n# Composant hello.\n# shellcheck source=scripts/lib.sh\n. \"$(dirname \"$0\")/lib.sh\"\n\nlog bonjour\n",
+		"hello": "#!/bin/sh\n# shellcheck shell=sh\n# Composant hello.\n# shellcheck source=scripts/lib.sh\n. \"$(dirname \"$0\")/lib.sh\"\n\nlog bonjour\n",
 	})
 	out, err := Render("hello", []byte(src), scripts, nil)
 	if err != nil {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Bibliothèque commune des scripts de composants du catalogue Domestik.
 #
 # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que

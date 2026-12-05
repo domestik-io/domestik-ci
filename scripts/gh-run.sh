@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Lance un composant sur un runner GitHub Actions ou Forgejo Actions : son script, dans la même
 # image de job que sur GitLab (images.env), avec docker run. Appelé par actions/<composant>.
 #

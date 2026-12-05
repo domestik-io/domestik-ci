@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Composant push : pousse l'image construite par build vers $DOMESTIK_IMAGE:<tag>, avec crane.
 #
 # Entrée : tag (obligatoire, ex. dev-1234abcd, 1.4.0-rc.2).

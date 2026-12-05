@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Composant build : construit l'image du dépôt, sans démon ni privilège.
 #
 # Entrées :

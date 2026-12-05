@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Composant test : lance les tests de la stack du dépôt.
 #
 # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).

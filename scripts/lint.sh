@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Composant lint : lance le linter de la stack s'il est configuré, sinon ne fait rien.
 #
 # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).

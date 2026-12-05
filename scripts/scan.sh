@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck shell=busybox
+# shellcheck shell=sh
 # Composant scan : déclenche le scan Trivy de Harbor sur l'image poussée et affiche le rapport.
 #
 # Entrées : digest (sha256:…, défaut DOMESTIK_DIGEST, sortie GitLab du composant push),
