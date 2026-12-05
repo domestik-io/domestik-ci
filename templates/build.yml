@@ -69,7 +69,8 @@ spec:
       # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
 
       set -eu
-      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13).
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
       if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
       # log MESSAGE… : une ligne préfixée sur stderr.

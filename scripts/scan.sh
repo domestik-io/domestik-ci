@@ -47,7 +47,9 @@ api="${DOMESTIK_HARBOR_API:-https://$DOMESTIK_REGISTRY/api/v2.0}"
 path="${DOMESTIK_IMAGE#*/}"
 project="${path%%/*}"
 repo="${path#*/}"
-[ -n "$project" ] && [ "$repo" != "$path" ] || die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+if [ -z "$project" ] || [ "$repo" = "$path" ]; then
+  die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+fi
 # Harbor exige le nom de dépôt doublement encodé (/ -> %252F).
 repo_enc="$(printf '%s' "$repo" | sed 's|/|%252F|g')"
 artifact="$api/projects/$project/repositories/$repo_enc/artifacts/$digest"

@@ -53,7 +53,8 @@ spec:
       # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
 
       set -eu
-      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13).
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
       if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
       # log MESSAGE… : une ligne préfixée sur stderr.
@@ -200,7 +201,9 @@ spec:
       path="${DOMESTIK_IMAGE#*/}"
       project="${path%%/*}"
       repo="${path#*/}"
-      [ -n "$project" ] && [ "$repo" != "$path" ] || die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+      if [ -z "$project" ] || [ "$repo" = "$path" ]; then
+        die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+      fi
       # Harbor exige le nom de dépôt doublement encodé (/ -> %252F).
       repo_enc="$(printf '%s' "$repo" | sed 's|/|%252F|g')"
       artifact="$api/projects/$project/repositories/$repo_enc/artifacts/$digest"
