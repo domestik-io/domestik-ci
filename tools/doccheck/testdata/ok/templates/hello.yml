@@ -1,0 +1,11 @@
+spec:
+  inputs:
+    stage:
+      default: test
+    who:
+      default: world
+---
+"domestik:hello":
+  stage: $[[ inputs.stage ]]
+  script:
+    - echo "hello $[[ inputs.who ]]"
