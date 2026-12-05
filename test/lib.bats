@@ -137,5 +137,5 @@ lib() {
   [[ "$output$stderr" != *s3cr3t* ]]
   run jq -r '.auths["harbor.example.com"].auth' "$WORK/docker/config.json"
   [ "$(printf '%s' "$output" | base64 -d)" = 'robot$p+push:s3cr3t' ]
-  [ "$(stat -f %Lp "$WORK/docker/config.json" 2>/dev/null || stat -c %a "$WORK/docker/config.json")" = 600 ]
+  [ "$(ls -l "$WORK/docker/config.json" | cut -c1-10)" = "-rw-------" ]
 }
