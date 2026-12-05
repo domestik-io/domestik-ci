@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/domestik-io/domestik-ci/compare/v0.1.0...v0.2.0) (2026-12-05)
+
+
+### Features
+
+* **ci:** lint, test, build, push and scan components ([a60b338](https://github.com/domestik-io/domestik-ci/commit/a60b338bb33b8a71652848754e25f82c3689423c))
+* **ci:** lint, test, build, push and scan components (DOM-28) ([0c9ff45](https://github.com/domestik-io/domestik-ci/commit/0c9ff45eb4ed0a3a35c7f0bfb5da7fc3ba6f09ff))
+
+
+### Bug Fixes
+
+* **ci:** shellcheck 0.9 findings, pipefail guard and scan image check (DOM-28) ([a1ca347](https://github.com/domestik-io/domestik-ci/commit/a1ca347256613f40a25101531a47cdc10fd6ac35))
+* **ci:** shellcheck directive shell=sh, readable by shellcheck 0.9 (DOM-28) ([56ef4d0](https://github.com/domestik-io/domestik-ci/commit/56ef4d0bff75eef848f3c5b3545da2db1b774507))
+
 ## 0.1.0 (2026-12-05)
 
 
