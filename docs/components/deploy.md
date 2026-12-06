@@ -8,12 +8,14 @@ Le composant **ne touche jamais un autre fichier** du repo de config (ni `values
 
 Sur GitLab, le job déclare `needs` sur `domestik:promote` et `domestik:push`, tous deux optionnels (ignorés s'ils sont absents du pipeline), sans stage de plus : quand promote est présent, deploy l'attend et ne s'exécute pas s'il échoue (code différent de l'image validée), et le digest de `DOMESTIK_DIGEST` est celui de ce job. Un client qui surcharge `needs` doit garder `domestik:promote` pour la prod. Sur GitHub, c'est à `needs:` du job de le garantir.
 
+**Jamais de retour en arrière** : avant d'écrire, le composant lit la révision déjà déployée (label `org.opencontainers.image.revision` de l'image `image.repository@image.digest` de l'`image.yaml` en place) et la compare à la sienne (label de l'image à déployer, sinon le commit du pipeline). Si la sienne en est un **ancêtre strict** (`git merge-base --is-ancestor`), rien n'est écrit : le job réussit avec le message `deployed revision <x> is newer than <y>: nothing to deploy`. Même commit : le déploiement continue. Le contrôle est refait à chaque essai : un autre pipeline a pu déployer plus récent entre-temps. Si la révision est indéterminable (pas d'`image.yaml` ou de digest, pas de label, image illisible, commit absent de l'historique même après `git fetch --unshallow`), un avertissement est écrit et le déploiement a lieu. Le job a besoin de l'historique de l'application : `GIT_DEPTH: "0"` sur GitLab, `fetch-depth: 0` sur GitHub.
+
 Cas sans commit, qui réussissent (code 0) :
 
 - le dossier `envs/<env>/` n'existe pas dans le repo de config (pas d'environnement `staging`, par exemple) : un message l'explique ;
 - `image.yaml` contient déjà ce tag et ce digest.
 
-Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le push est refusé parce que la branche a avancé (`rejected`, `non-fast-forward`, `fetch first`), le composant repart de la branche à jour, réécrit `image.yaml` et recommence, 5 essais au plus : aucun commit n'est perdu. Toute autre erreur de push échoue tout de suite avec sa cause, notamment un refus du serveur (`[remote rejected]` : hook, branche protégée, jeton en lecture seule). Sur GitLab, un `resource_group` par environnement sérialise en plus les déploiements d'un même environnement.
+Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le push est refusé parce que la branche a avancé (`rejected`, `non-fast-forward`, `fetch first`), le composant repart de la branche à jour, réécrit `image.yaml` et recommence, 5 essais au plus : aucun commit n'est perdu. Toute autre erreur de push échoue tout de suite avec sa cause, notamment un refus du serveur (`[remote rejected]` : hook, branche protégée, jeton en lecture seule). Sur GitLab, un `resource_group` par environnement (`domestik-deploy-<env>`) sérialise en plus les déploiements d'un même environnement. Son `process_mode` ne se règle pas dans `.gitlab-ci.yml` mais par l'API : `PUT /projects/:id/resource_groups/domestik-deploy-<env>` avec `process_mode=oldest_first` (les pipelines attendent dans l'ordre de leur création). L'opérateur Domestik le provisionne ; un projet hors Domestik doit le faire lui-même.
 
 ## Entrées
 
@@ -33,6 +35,9 @@ Aucune.
 | Variable | Secret | Usage |
 |---|---|---|
 | `DOMESTIK_IMAGE` | non | dépôt de l'image, écrit dans `image.repository` |
+| `DOMESTIK_REGISTRY` | non | registre Harbor, pour lire les labels des images (optionnel) |
+| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme et avertissement) |
+| `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot (optionnel, voir ci-dessus) |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, **sans identifiants** : `https://forge.example.com/acme/shop-config.git` |
 | `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config |
 | `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur associé au jeton (défaut `x-access-token`, exigé par GitHub ; GitLab accepte tout nom non vide avec un project access token) |
@@ -65,6 +70,11 @@ on:
 jobs:
   deploy-dev:
     runs-on: ubuntu-24.04
+    # Une action composite ne peut pas déclarer de concurrence : c'est au job de sérialiser les
+    # déploiements d'un environnement, sans annuler celui qui est en cours.
+    concurrency:
+      group: domestik-deploy-dev
+      cancel-in-progress: false
     env:
       DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
       DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
@@ -73,7 +83,10 @@ jobs:
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
+      # Historique complet : deploy compare les révisions (git merge-base --is-ancestor).
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       # Tag dev-<sha court 8>, comme sur GitLab.
       - id: sha
         run: echo "short=${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"

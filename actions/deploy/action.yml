@@ -18,4 +18,5 @@ runs:
         INPUT_ENV: ${{ inputs.env }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DIGEST: ${{ inputs.digest }}
+        INPUT_REVISION: ${{ github.sha }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" deploy

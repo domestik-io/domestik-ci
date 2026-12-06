@@ -19,7 +19,7 @@ spec:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
-  # Un déploiement à la fois par environnement ; deploy réessaie aussi si un autre pipeline commite.
+  # Un déploiement à la fois par environnement (process_mode oldest_first : voir docs/components/deploy.md) ; deploy réessaie aussi si un autre pipeline commite.
   resource_group: domestik-deploy-$[[ inputs.env ]]
   # Attend promote (s'il est dans le pipeline : un code qui diffère de l'image validée bloque le
   # déploiement) et push (digest dotenv) ; ignorés s'ils sont absents. Pas de stage de plus.
@@ -32,6 +32,8 @@ spec:
     INPUT_ENV: $[[ inputs.env ]]
     INPUT_TAG: $[[ inputs.tag ]]
     INPUT_DIGEST: $[[ inputs.digest ]]
-    GIT_STRATEGY: none
+    INPUT_REVISION: $CI_COMMIT_SHA
+    # Historique complet : contrôle de l'ordre des révisions (git merge-base --is-ancestor).
+    GIT_DEPTH: "0"
   script:
     - "@@script deploy@@"

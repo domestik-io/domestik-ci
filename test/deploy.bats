@@ -6,12 +6,20 @@ load helpers/common
 
 DIGEST="sha256:$(printf '%064d' 1)"
 
+setup_file() {
+  start_registry
+}
+
+teardown_file() {
+  stop_registry
+}
+
 setup() {
   common_setup
   command -v yq >/dev/null || skip "yq absent"
   git_identity
   REAL_GIT="$(command -v git)"
-  export DOMESTIK_IMAGE=harbor.example.com/acme-shop/shop
+  export DOMESTIK_IMAGE="$REG/acme-shop/shop"
   export DOMESTIK_CONFIG_REPO="file://$BATS_TEST_TMPDIR/config.git" DOMESTIK_CONFIG_TOKEN=t0k3n
   # Repo de config initial, comme l'écrit l'opérateur : envs dev et prod, pas de staging.
   SEED="$BATS_TEST_TMPDIR/seed"
@@ -23,6 +31,34 @@ setup() {
   git -C "$SEED" add . && git -C "$SEED" commit -qm init
   git clone -q --bare "$SEED" "$BATS_TEST_TMPDIR/config.git"
   export INPUT_ENV=dev INPUT_TAG=dev-1234abcd INPUT_DIGEST="$DIGEST"
+}
+
+# make_image TAG [REVISION] : image du registre local, avec le label de révision s'il est donné ;
+# affiche son digest.
+make_image() {
+  printf '%s\n' "$1" >"$BATS_TEST_TMPDIR/layer.txt"
+  tar -C "$BATS_TEST_TMPDIR" -cf "$BATS_TEST_TMPDIR/layer.tar" layer.txt
+  crane append -f "$BATS_TEST_TMPDIR/layer.tar" -t "$DOMESTIK_IMAGE:$1-base" >/dev/null 2>&1
+  crane mutate --label "org.opencontainers.image.revision=${2:-none}" -t "$DOMESTIK_IMAGE:$1" "$DOMESTIK_IMAGE:$1-base" >/dev/null 2>&1
+  if [ -z "${2:-}" ]; then crane mutate --label x=y -t "$DOMESTIK_IMAGE:$1" "$DOMESTIK_IMAGE:$1-base" >/dev/null 2>&1; fi
+  crane digest "$DOMESTIK_IMAGE:$1"
+}
+
+# set_deployed DIGEST : image.yaml de dev du repo de config désigne cette image (commit d'un autre pipeline).
+set_deployed() {
+  git clone -q "$BATS_TEST_TMPDIR/config.git" "$BATS_TEST_TMPDIR/setdep"
+  DR="$DOMESTIK_IMAGE" DG="$1" yq -i '.image.repository = strenv(DR) | .image.digest = strenv(DG) | .image.tag = "deployed"' "$BATS_TEST_TMPDIR/setdep/envs/dev/image.yaml"
+  git -C "$BATS_TEST_TMPDIR/setdep" commit -qam 'chore(dev): deploy deployed'
+  git -C "$BATS_TEST_TMPDIR/setdep" push -q origin HEAD
+}
+
+# Dépôt de l'application (répertoire courant) : OLD puis NEW, son descendant ; images étiquetées.
+app_history() {
+  git init -q .
+  echo 1 >f && git add f && git commit -qm old && OLD=$(git rev-parse HEAD)
+  echo 2 >f && git commit -qam new && NEW=$(git rev-parse HEAD)
+  OLD_IMG=$(make_image old "$OLD")
+  NEW_IMG=$(make_image new "$NEW")
 }
 
 # config_file CHEMIN : contenu de CHEMIN sur la branche par défaut du repo de config.
@@ -153,4 +189,78 @@ exec '$REAL_GIT' \"\$@\""
   run_script deploy
   [ "$status" -eq 0 ]
   excludes "$output$stderr$(cat "$CALLS")" 't0k3n'
+}
+
+@test "deploy skips older revision" {
+  app_history
+  set_deployed "$NEW_IMG"
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "is newer than"
+  contains "$stderr" "nothing to deploy"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$NEW_IMG" ]
+  [ "$(commits | head -n 1)" = "chore(dev): deploy deployed" ]
+}
+
+@test "deploy deploys a newer revision" {
+  app_history
+  set_deployed "$OLD_IMG"
+  INPUT_TAG=new INPUT_DIGEST="$NEW_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$NEW_IMG" ]
+}
+
+@test "deploy deploys the same revision" {
+  app_history
+  set_deployed "$NEW_IMG"
+  INPUT_TAG=new2 INPUT_DIGEST="$(make_image new2 "$NEW")" run_script deploy
+  [ "$status" -eq 0 ]
+  [ "$(config_file envs/dev/image.yaml | yq .image.tag)" = new2 ]
+}
+
+@test "deploy warns and deploys when the deployed image has no revision label" {
+  app_history
+  set_deployed "$(make_image nolabel)"
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "warning"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
+}
+
+@test "deploy warns and deploys when the deployed revision is unknown to the history" {
+  app_history
+  set_deployed "$(make_image foreign aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "not in the application history"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
+}
+
+@test "deploy falls back to the pipeline commit when the image has no label" {
+  app_history
+  set_deployed "$NEW_IMG"
+  INPUT_TAG=nolabel INPUT_DIGEST="$(make_image nolabel)" INPUT_REVISION="$OLD" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "nothing to deploy"
+}
+
+@test "deploy redoes the revision check on retry" {
+  app_history
+  # Pendant le premier push, un autre pipeline déploie une révision plus récente.
+  OTHER="$BATS_TEST_TMPDIR/other"
+  "$REAL_GIT" clone -q "$BATS_TEST_TMPDIR/config.git" "$OTHER"
+  stub_script git "case \" \$* \" in
+  *' push '*) if [ ! -f '$BATS_TEST_TMPDIR/raced' ]; then
+      touch '$BATS_TEST_TMPDIR/raced'
+      DR='$DOMESTIK_IMAGE' DG='$NEW_IMG' yq -i '.image.repository = strenv(DR) | .image.digest = strenv(DG)' '$OTHER/envs/dev/image.yaml'
+      '$REAL_GIT' -C '$OTHER' commit -qam 'chore(dev): deploy newer' && '$REAL_GIT' -C '$OTHER' push -q origin HEAD
+    fi ;;
+esac
+exec '$REAL_GIT' \"\$@\""
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" DOMESTIK_DEPLOY_RETRY_DELAY=0 run_script deploy
+  [ "$status" -eq 0 ]
+  [ -f "$BATS_TEST_TMPDIR/raced" ]
+  contains "$stderr" "nothing to deploy"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$NEW_IMG" ]
+  [ "$(grep -c ' push ' "$CALLS")" -eq 1 ]
 }

@@ -10,12 +10,18 @@
 # Comportement :
 #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
 #   - image.yaml déjà à jour : aucun commit, code 0 ;
+#   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
+#     plus récente que la nôtre (la nôtre en est un ancêtre strict) : rien n'est écrit, code 0 ;
+#     contrôle refait à chaque essai ; révision indéterminable : avertissement et déploiement ;
 #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
 #     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
 # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
 # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
 # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
-# Outils : git, yq (installés avec apk s'ils manquent, dans l'image alpine du job).
+# DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD (optionnels : lecture des
+# labels des images ; sans eux, accès anonyme). INPUT_REVISION : commit du pipeline, repli de notre
+# révision si l'image n'a pas de label (GitLab CI_COMMIT_SHA, GitHub github.sha).
+# Outils : git, yq, crane (installés avec apk s'ils manquent, dans l'image alpine du job).
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -36,7 +42,7 @@ delay="${DOMESTIK_DEPLOY_RETRY_DELAY:-2}"
 case "$delay" in
   '' | *[!0-9]*) die "DOMESTIK_DEPLOY_RETRY_DELAY invalide : $delay (secondes)" ;;
 esac
-ensure_pkgs git yq
+ensure_pkgs git yq crane
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -52,6 +58,65 @@ helper='!f() { test "$1" = get || exit 0; printf "username=%s\npassword=%s\n" "$
 g() {
   git -C "$repo" -c credential.helper= -c "credential.helper=$helper" \
     -c user.name="Domestik CI" -c user.email=ci@domestik.fr "$@"
+}
+
+# Registre : identifiants optionnels, utilisés seulement pour lire les labels des images.
+mkdir -p "$work/docker"
+if [ -n "${DOMESTIK_REGISTRY:-}" ] && [ -n "${DOMESTIK_REGISTRY_USER:-}" ] && [ -n "${DOMESTIK_REGISTRY_PASSWORD:-}" ]; then
+  registry_auth "$work/docker"
+else
+  log "warning: no registry credentials: reading image labels anonymously"
+fi
+export DOCKER_CONFIG="$work/docker"
+pipeline_commit="$(input revision "${CI_COMMIT_SHA:-${GITHUB_SHA:-}}")"
+
+# revision_of IMAGE_REF : label org.opencontainers.image.revision de l'image (vide si illisible).
+revision_of() {
+  crane config "$1" >"$work/cfg" 2>/dev/null || return 0
+  tr -d ' \n' <"$work/cfg" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p'
+}
+
+unshallow_tried=
+# have_commit SHA : vrai si le commit est dans l'historique de l'application ; une seule tentative
+# de git fetch --unshallow si le clone est superficiel.
+have_commit() {
+  git cat-file -e "$1^{commit}" 2>/dev/null && return 0
+  if [ -z "$unshallow_tried" ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    unshallow_tried=1
+    git fetch --quiet --unshallow >/dev/null 2>&1 || log "warning: git fetch --unshallow failed"
+    git cat-file -e "$1^{commit}" 2>/dev/null && return 0
+  fi
+  return 1
+}
+
+# Notre révision : label de l'image déployée, sinon le commit du pipeline.
+our_rev="$(revision_of "$DOMESTIK_IMAGE@$digest")"
+if [ -z "$our_rev" ]; then our_rev="$pipeline_commit"; fi
+
+# deployed_is_newer : vrai si image.yaml désigne une image dont la révision est plus récente que
+# la nôtre (la nôtre en est un ancêtre strict). Indéterminable : faux, avec un avertissement.
+deployed_is_newer() {
+  [ -f "$repo/$file" ] || return 1
+  _drepo="$(yq '.image.repository // ""' "$repo/$file" 2>/dev/null || true)"
+  _ddigest="$(yq '.image.digest // ""' "$repo/$file" 2>/dev/null || true)"
+  if [ -z "$_drepo" ] || [ -z "$_ddigest" ]; then
+    log "warning: no deployed image in $file: revision order not checked"
+    return 1
+  fi
+  _drev="$(revision_of "$_drepo@$_ddigest")"
+  if [ -z "$_drev" ] || [ -z "$our_rev" ]; then
+    log "warning: revision of the deployed image or of this one unknown: revision order not checked"
+    return 1
+  fi
+  if ! have_commit "$our_rev" || ! have_commit "$_drev"; then
+    log "warning: revision $_drev or $our_rev not in the application history: revision order not checked"
+    return 1
+  fi
+  _o="$(git rev-parse "$our_rev^{commit}")"
+  _d="$(git rev-parse "$_drev^{commit}")"
+  [ "$_o" != "$_d" ] || return 1
+  git merge-base --is-ancestor "$_o" "$_d" 2>/dev/null || return 1
+  log "deployed revision $_d is newer than $_o: nothing to deploy"
 }
 
 log "clone du repo de config"
@@ -71,6 +136,7 @@ while :; do
     log "pas d'environnement $env_name dans le repo de config (envs/$env_name/ absent) : rien à déployer"
     exit 0
   fi
+  if deployed_is_newer; then exit 0; fi
   # yq -i garde les commentaires et l'ordre des clés d'un image.yaml existant.
   [ -f "$repo/$file" ] || printf 'image: {}\n' >"$repo/$file"
   yq -i '.image.repository = strenv(DOMESTIK_DEPLOY_REPOSITORY) | .image.tag = strenv(DOMESTIK_DEPLOY_TAG) | .image.digest = strenv(DOMESTIK_DEPLOY_DIGEST)' "$repo/$file"
