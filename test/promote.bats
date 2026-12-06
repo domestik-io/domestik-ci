@@ -301,3 +301,38 @@ release_branch() {
   [ "$status" -eq 0 ]
   [ "$output" = "$want" ]
 }
+
+@test "promote fetches an rc revision missing from the clone (squash, branch deleted)" {
+  release_branch
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.2")
+  git merge -q --squash release/1.0.0 && git commit -qm 'Release 1.0.0 (#4)'
+  main=$(git rev-parse --abbrev-ref HEAD)
+  # Forge : la branche de release est supprimée après le merge, mais la forge garde la tête de la
+  # MR (refs/merge-requests/4/head), qu'un clone ne récupère pas.
+  forge="$BATS_TEST_TMPDIR/forge.git"
+  git init -q --bare "$forge"
+  git -C "$forge" config uploadpack.allowReachableSHA1InWant true
+  git push -q "$forge" "$main:refs/heads/main" "release/1.0.0:refs/merge-requests/4/head"
+  cd "$BATS_TEST_TMPDIR" && git clone -q "file://$forge" clone && cd clone
+  run git cat-file -e "$R2^{commit}"
+  [ "$status" -ne 0 ]
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  contains "$stderr" "not in the clone, fetching it"
+  contains "$stderr" "candidate: 1.0.0-rc.2"
+}
+
+@test "promote skips an rc whose missing revision cannot be fetched" {
+  release_branch
+  git merge -q --squash release/1.0.0 && git commit -qm 'Release 1.0.0 (#4)'
+  main=$(git rev-parse --abbrev-ref HEAD)
+  forge="$BATS_TEST_TMPDIR/forge.git"
+  git init -q --bare "$forge"
+  git push -q "$forge" "$main:refs/heads/main"
+  cd "$BATS_TEST_TMPDIR" && git clone -q "file://$forge" clone && cd clone
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "cannot fetch"
+  contains "$stderr" "no 1.0.0-rc.<n> image built from the merged release branch"
+}

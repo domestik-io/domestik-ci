@@ -87,6 +87,13 @@ case "$candidate_from" in
     candidate_tag=
     while IFS= read -r n; do
       rev="$(revision "$DOMESTIK_IMAGE:$prefix$n")" || exit 1
+      # Révision absente du clone (branche de release supprimée après un squash ou un rebase) :
+      # la forge la sert encore (refs/merge-requests/*, refs/pull/*) ; échec du fetch : rc ignoré.
+      case "$rev" in *[!0-9a-f]*) rev= ;; esac
+      if [ -n "$rev" ] && ! git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
+        log "revision $rev of $prefix$n not in the clone, fetching it"
+        git fetch --quiet --no-tags --depth=1 origin "$rev" </dev/null >&2 || log "cannot fetch $rev"
+      fi
       if [ -n "$rev" ] && git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
         if [ -n "$merged" ]; then
           if git merge-base --is-ancestor "$rev" "$merged" </dev/null; then candidate_tag="$prefix$n"; break; fi
