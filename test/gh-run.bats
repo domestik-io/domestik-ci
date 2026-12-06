@@ -12,6 +12,9 @@ setup() {
   stub_script docker 'for a; do case "$a" in DOMESTIK_OUTPUT=*) f="${a#DOMESTIK_OUTPUT=}"; printf "digest=sha256:abc\n" >"'"$WORK"'/${f#/workspace/}";; esac; done'
 }
 
+# Commande du conteneur, en expression régulière : sh -c 'umask 0000 && exec sh "$0"' <script>.
+RUN_SH='sh -c umask 0000 && exec sh "[$]0" /domestik-ci/scripts'
+
 image_of() {
   sed -n 's/^\(DOMESTIK_[A-Z]*_IMAGE\)=\(.*\)/\1 \2/p' "$ROOT/images.env" | awk -v k="$1" '$1 == k { print $2 }'
 }
@@ -23,7 +26,7 @@ image_of() {
   called "^docker run --rm "
   called " -v $WORK:/workspace -w /workspace "
   called " -v $ROOT:/domestik-ci:ro "
-  called " --entrypoint  $(image_of DOMESTIK_CRANE_IMAGE | sed 's/[.]/[.]/g') sh /domestik-ci/scripts/push.sh$"
+  called " --entrypoint  $(image_of DOMESTIK_CRANE_IMAGE | sed 's/[.]/[.]/g') $RUN_SH/push.sh$"
 }
 
 @test "gh-run passes INPUT_* and DOMESTIK_* by name, never by value" {
@@ -34,6 +37,37 @@ image_of() {
   called " -e DOMESTIK_REGISTRY_PASSWORD "
   called " -e DOMESTIK_IMAGE "
   excludes "$(cat "$CALLS")" s3cr3t
+}
+
+@test "gh-run gives no registry credentials to lint and test" {
+  export DOMESTIK_REGISTRY_PASSWORD=s3cr3t DOMESTIK_REGISTRY_USER=robot DOMESTIK_IMAGE=r/p/i INPUT_SCRIPT=true
+  touch "$WORK/go.mod"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" test
+  [ "$status" -eq 0 ]
+  called " -e INPUT_SCRIPT "
+  not_called " -e DOMESTIK_(REGISTRY|IMAGE)"
+}
+
+@test "gh-run gives registry credentials to a buildpack build only" {
+  export DOMESTIK_REGISTRY_PASSWORD=s3cr3t DOMESTIK_REGISTRY=r DOMESTIK_IMAGE=r/p/i
+  touch "$WORK/Dockerfile"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " -e DOMESTIK_IMAGE "
+  not_called " -e DOMESTIK_REGISTRY"
+  rm "$WORK/Dockerfile"; : >"$CALLS"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " -e DOMESTIK_REGISTRY_PASSWORD "
+}
+
+@test "gh-run makes the workspace writable for the Paketo user" {
+  mkdir "$WORK/src" && chmod 755 "$WORK/src" "$WORK"
+  touch "$WORK/src/app.js" && chmod 644 "$WORK/src/app.js"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  [ "$(ls -ld "$WORK/src" | cut -c1-10)" = drwxrwxrwx ]
+  [ "$(ls -l "$WORK/src/app.js" | cut -c1-10)" = -rw-rw-rw- ]
 }
 
 @test "gh-run copies the component outputs to GITHUB_OUTPUT" {
@@ -47,21 +81,21 @@ image_of() {
   touch "$WORK/requirements.txt"
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" test
   [ "$status" -eq 0 ]
-  called " $(image_of DOMESTIK_PYTHON_IMAGE) sh /domestik-ci/scripts/test.sh$"
+  called " $(image_of DOMESTIK_PYTHON_IMAGE) $RUN_SH/test.sh$"
   : >"$CALLS"
   INPUT_IMAGE=python:3.13-slim run --separate-stderr $SH "$SCRIPTS/gh-run.sh" test
-  called " python:3.13-slim sh /domestik-ci/scripts/test.sh$"
+  called " python:3.13-slim $RUN_SH/test.sh$"
 }
 
 @test "gh-run picks kaniko with a Dockerfile and Paketo without" {
   touch "$WORK/Dockerfile"
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
   [ "$status" -eq 0 ]
-  called " $(image_of DOMESTIK_KANIKO_IMAGE) sh /domestik-ci/scripts/build.sh$"
+  called " $(image_of DOMESTIK_KANIKO_IMAGE) $RUN_SH/build.sh$"
   rm "$WORK/Dockerfile"; : >"$CALLS"
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
   [ "$status" -eq 0 ]
-  called " $(image_of DOMESTIK_CNB_IMAGE) sh /domestik-ci/scripts/build.sh$"
+  called " $(image_of DOMESTIK_CNB_IMAGE) $RUN_SH/build.sh$"
 }
 
 @test "gh-run fails when the component fails" {
