@@ -234,7 +234,11 @@ spec:
       case "$revision" in
         '') log "AVERTISSEMENT: pas de revision : l'image n'aura pas de label org.opencontainers.image.revision, promote ne pourra pas vérifier son code" ;;
         *[!0-9a-f]*) die "revision invalide : $revision (SHA de commit attendu)" ;;
-        *) [ "${#revision}" -ge 7 ] && [ "${#revision}" -le 64 ] || die "revision invalide : $revision (SHA de commit attendu)" ;;
+        *)
+          if [ "${#revision}" -lt 7 ] || [ "${#revision}" -gt 64 ]; then
+            die "revision invalide : $revision (SHA de commit attendu)"
+          fi
+          ;;
       esac
 
       [ -d "$context" ] || die "répertoire de build introuvable : $context"
