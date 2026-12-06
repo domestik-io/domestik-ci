@@ -27,7 +27,7 @@ log() {
 
 # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
 die() {
-  printf '[domestik] ERREUR: %s\n' "$*" >&2
+  printf '[domestik] error: %s\n' "$*" >&2
   exit 1
 }
 
@@ -40,22 +40,22 @@ _valid_name() {
 
 # _value NOM : affiche la valeur de la variable NOM (vide si absente).
 _value() {
-  _valid_name "$1" || die "nom de variable invalide : $1"
+  _valid_name "$1" || die "invalid variable name: $1"
   eval "printf '%s' \"\${$1:-}\""
 }
 
 # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
 need_env() {
   for _name in "$@"; do
-    _valid_name "$_name" || die "nom de variable invalide : $_name"
-    [ -n "$(_value "$_name")" ] || die "variable ${_name} absente ou vide"
+    _valid_name "$_name" || die "invalid variable name: $_name"
+    [ -n "$(_value "$_name")" ] || die "variable ${_name} is unset or empty"
   done
 }
 
 # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
 need_cmd() {
   for _cmd in "$@"; do
-    command -v "$_cmd" >/dev/null 2>&1 || die "commande ${_cmd} introuvable dans le PATH"
+    command -v "$_cmd" >/dev/null 2>&1 || die "command ${_cmd} not found in PATH"
   done
 }
 
@@ -65,7 +65,7 @@ input() {
   _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
   _val="$(_value "$_var")"
   if [ -z "$_val" ]; then
-    [ "$#" -ge 2 ] || die "entrée $1 obligatoire ($_var vide)"
+    [ "$#" -ge 2 ] || die "input $1 is required ($_var is empty)"
     _val="$2"
   fi
   printf '%s\n' "$_val"
@@ -96,7 +96,7 @@ detect_stack() {
   elif [ -f package.json ]; then
     echo node
   else
-    die "stack non reconnue : ni go.mod, ni composer.json, ni requirements.txt/pyproject.toml, ni package.json (entrée stack ou script)"
+    die "stack not recognized: none of go.mod, composer.json, requirements.txt/pyproject.toml, package.json found (set the stack or script input)"
   fi
 }
 
@@ -106,7 +106,7 @@ resolve_stack() {
   case "$_stack" in
     auto) detect_stack ;;
     node | python | php | go) echo "$_stack" ;;
-    *) die "stack inconnue : $_stack (auto, node, python, php ou go)" ;;
+    *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
   esac
 }
 
@@ -127,12 +127,12 @@ registry_auth() {
 valid_tag() {
   case "$1" in
     [A-Za-z0-9_]*) ;;
-    *) die "tag invalide : $1" ;;
+    *) die "invalid tag: $1" ;;
   esac
   case "$1" in
-    *[!A-Za-z0-9_.-]*) die "tag invalide : $1" ;;
+    *[!A-Za-z0-9_.-]*) die "invalid tag: $1" ;;
   esac
-  [ "${#1}" -le 128 ] || die "tag invalide (plus de 128 caractères)"
+  [ "${#1}" -le 128 ] || die "invalid tag (longer than 128 characters)"
 }
 
 # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
@@ -140,10 +140,10 @@ valid_digest() {
   _hex="${1#sha256:}"
   case "$1:${#_hex}" in
     sha256:*:64) ;;
-    *) die "digest invalide : $1" ;;
+    *) die "invalid digest: $1" ;;
   esac
   case "$_hex" in
-    *[!0-9a-f]*) die "digest invalide : $1" ;;
+    *[!0-9a-f]*) die "invalid digest: $1" ;;
   esac
 }
 
@@ -155,7 +155,7 @@ ensure_pkgs() {
     command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
   done
   if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
-    log "installation de$_missing (apk)"
+    log "installing$_missing (apk)"
     # shellcheck disable=SC2086 # liste de paquets, découpée exprès
     apk add --no-cache --quiet $_missing >&2
   fi
@@ -164,7 +164,7 @@ ensure_pkgs() {
 
 # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
 run_user_script() {
-  log "commande personnalisée : $1"
+  log "custom command: $1"
   sh -ec "$1"
 }
 

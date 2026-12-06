@@ -28,10 +28,10 @@ elif [ -f image.ref ]; then
   log "crane copy $src -> $dst"
   crane copy "$src" "$dst" >&2
 else
-  die "ni image.tar ni image.ref dans le répertoire de travail (le composant build a-t-il tourné ?)"
+  die "neither image.tar nor image.ref in the working directory (did the build component run?)"
 fi
 
 digest="$(crane digest "$dst")"
-log "poussé : $dst ($digest)"
+log "pushed: $dst ($digest)"
 output digest "$digest"
 printf '%s\n' "$digest"

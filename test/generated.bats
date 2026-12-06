@@ -38,7 +38,7 @@ extract() {
   extract push
   run --separate-stderr $SH "$BATS_TEST_TMPDIR/push.sh"
   [ "$status" -eq 1 ]
-  contains "$stderr" "[domestik] ERREUR:"
+  contains "$stderr" "[domestik] error:"
 }
 
 @test "generated promote and deploy components validate their inputs like the originals" {
@@ -47,11 +47,11 @@ extract() {
   export DOMESTIK_IMAGE=harbor.example.com/acme-shop/shop
   INPUT_CANDIDATE_TAG='bad tag' INPUT_RELEASE_TAG=1.0.0 run --separate-stderr $SH "$BATS_TEST_TMPDIR/promote.sh"
   [ "$status" -eq 1 ]
-  contains "$stderr" "tag invalide"
+  contains "$stderr" "invalid tag"
   DOMESTIK_CONFIG_REPO=file:///nowhere DOMESTIK_CONFIG_TOKEN=x INPUT_ENV=dev INPUT_TAG=dev-1 INPUT_DIGEST=sha256:abc \
     run --separate-stderr $SH "$BATS_TEST_TMPDIR/deploy.sh"
   [ "$status" -eq 1 ]
-  contains "$stderr" "digest invalide"
+  contains "$stderr" "invalid digest"
 }
 
 @test "generated deploy component waits for promote and push when present" {

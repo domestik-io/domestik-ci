@@ -46,7 +46,7 @@ setup() {
   echo 'v2' >src/app.js && git commit -qam 'fix: changed at merge'
   run_script promote
   [ "$status" -ne 0 ]
-  contains "$stderr" "le code diffère de l'image validée"
+  contains "$stderr" "code differs from the validated image"
   contains "$stderr" 'src/app.js'
   run crane digest "$DOMESTIK_IMAGE:1.0.0"
   [ "$status" -ne 0 ]
@@ -63,7 +63,7 @@ setup() {
   echo 'v2' >src/app.js && git commit -qam 'feat: v2'
   INPUT_CANDIDATE_COMMIT=$(git rev-parse HEAD) run_script promote
   [ "$status" -ne 0 ]
-  contains "$stderr" "contredit le label"
+  contains "$stderr" "contradicts the org.opencontainers.image.revision label"
   contains "$stderr" "$CANDIDATE"
   run crane digest "$DOMESTIK_IMAGE:1.0.0"
   [ "$status" -ne 0 ]
@@ -84,7 +84,7 @@ setup() {
   echo 'v2' >src/app.js && git commit -qam 'feat: v2'
   INPUT_RELEASE_TAG=1.0.2 INPUT_CANDIDATE_TAG=1.0.0-rc.2 INPUT_CANDIDATE_COMMIT=$CANDIDATE run_script promote
   [ "$status" -ne 0 ]
-  contains "$stderr" "le code diffère"
+  contains "$stderr" "code differs from the validated image"
 }
 
 @test "promote fails when the candidate image has no revision label" {

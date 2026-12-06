@@ -18,7 +18,7 @@ if [ -n "$script" ]; then
 fi
 
 stack="$(resolve_stack)"
-log "tests de la stack $stack"
+log "testing the $stack stack"
 case "$stack" in
   node)
     if [ -f package-lock.json ]; then npm ci; else npm install; fi

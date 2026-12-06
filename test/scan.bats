@@ -73,7 +73,7 @@ CLEAN='{"vulnerabilities":[]}'
   start_harbor "$CLEAN" --scan-status 403
   run_script scan
   [ "$status" -eq 0 ]
-  contains "$stderr" "AVERTISSEMENT"
+  contains "$stderr" "warning"
   contains "$stderr" "403"
 }
 

@@ -4,7 +4,7 @@
 
 Publie l'image validée (le dernier rc, ou la dernière image `dev-…`) sous son tag de release `x.y.z`, **sans reconstruire** : `crane copy` par digest, le digest de la release est donc celui de l'image qui a été testée. Job `domestik:promote`, qui publie le digest pour les jobs suivants (`deploy`).
 
-Avant la copie, le composant vérifie que le code n'a pas changé depuis l'image validée : `git diff --name-only <commit de l'image> HEAD` ne doit lister que `CHANGELOG.md` (la PR de release ne modifie que lui). Si un autre fichier diffère, le job **échoue** (« le code diffère de l'image validée »), avec la liste des fichiers : aucun tag de release n'est créé, rien n'est déployé. Il faut alors produire une nouvelle image candidate (un nouveau rc) depuis ce code.
+Avant la copie, le composant vérifie que le code n'a pas changé depuis l'image validée : `git diff --name-only <commit de l'image> HEAD` ne doit lister que `CHANGELOG.md` (la PR de release ne modifie que lui). Si un autre fichier diffère, le job **échoue** (« code differs from the validated image »), avec la liste des fichiers : aucun tag de release n'est créé, rien n'est déployé. Il faut alors produire une nouvelle image candidate (un nouveau rc) depuis ce code.
 
 Le commit de l'image validée est lu dans son label `org.opencontainers.image.revision`, posé par [build](build.md). Le label fait foi : l'entrée `candidate_commit` ne sert que pour une image sans label, et si elle contredit le label le job échoue en nommant les deux commits (une entrée mal câblée ne peut donc pas désactiver la vérification).
 

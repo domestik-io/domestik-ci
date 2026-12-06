@@ -28,7 +28,7 @@ setup() {
   run_script lint
   [ "$status" -eq 0 ]
   [ ! -s "$CALLS" ]
-  contains "$stderr" "aucun linter"
+  contains "$stderr" "no linter configured"
 }
 
 @test "lint go runs go vet" {
@@ -50,7 +50,7 @@ setup() {
   COMPOSER_SCRIPTS=test run_script lint
   [ "$status" -eq 0 ]
   not_called '^composer run-script lint$'
-  contains "$stderr" "aucun linter"
+  contains "$stderr" "no linter configured"
 }
 
 @test "lint script input overrides default" {
@@ -65,6 +65,6 @@ setup() {
   stub python
   INPUT_STACK=python run_script lint <<<'ruff'
   [ "$status" -eq 0 ]
-  contains "$stderr" "aucun linter"
+  contains "$stderr" "no linter configured"
   not_called '^(pip|python)'
 }
