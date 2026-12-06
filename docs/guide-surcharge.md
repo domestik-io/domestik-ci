@@ -99,7 +99,7 @@ jobs:
 
 ## 3. Retirer le composant de flow et garder les composants unitaires
 
-Le composant de flow n'est qu'un assemblage des composants unitaires. Pour un pipeline sur mesure, retirez-le et incluez les composants un par un, avec vos propres règles. Le contrat à tenir pour garder les déploiements et les releases : `push` (ou `promote`) puis `deploy`, `release-tag` avant `promote` sur `main`, `push` et `promote` jamais dans le même pipeline, et `domestik / status` (composant `branch-rules`) comme dernier job.
+Le composant de flow n'est qu'un assemblage des composants unitaires. Pour un pipeline sur mesure, retirez-le et incluez les composants un par un, avec vos propres règles. Le contrat à tenir pour garder les déploiements et les releases : `push` après `test` (rien dans le registre avant les tests), `push` (ou `promote`) puis `deploy`, sur `main` la version calculée (`release-tag` avec `create: "false"`) avant `promote` et le tag créé après, `push` et `promote` jamais dans le même pipeline, et `domestik / status` (composant `branch-rules`) comme dernier job.
 
 GitLab, flow Gitflow réduit à `develop` et `main` (pas de staging, pas de changelog) :
 
@@ -110,7 +110,10 @@ include:
     inputs:
       stack: node
   - component: $CI_SERVER_FQDN/domestik/ci/build@1
+  # push attend test : même stage (un job ne peut pas attendre un stage suivant).
   - component: $CI_SERVER_FQDN/domestik/ci/push@1
+    inputs:
+      stage: test
   - component: $CI_SERVER_FQDN/domestik/ci/scan@1
   - component: $CI_SERVER_FQDN/domestik/ci/deploy@1
     inputs:
@@ -118,6 +121,7 @@ include:
   - component: $CI_SERVER_FQDN/domestik/ci/release-tag@1
     inputs:
       mode: gitflow
+      create: "false"
   - component: $CI_SERVER_FQDN/domestik/ci/promote@1
     inputs:
       candidate_from: rc
@@ -126,6 +130,10 @@ include:
   rules:
     - if: $CI_COMMIT_BRANCH == "develop"
 "domestik:push":
+  needs:
+    - job: "domestik:build"
+      artifacts: true
+    - job: "domestik:test"
   rules:
     - if: $CI_COMMIT_BRANCH == "develop"
 "domestik:scan":
@@ -146,6 +154,13 @@ include:
   needs: ["domestik:release-tag"]
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
+# Le tag vx.y.z, une fois l'image promue.
+"domestik:tag":
+  extends: "domestik:release-tag"
+  stage: deploy
+  variables:
+    INPUT_CREATE: "true"
+  needs: ["domestik:promote"]
 ```
 
 Ici la prod n'est pas déployée : ajoutez un second job de déploiement (`extends: "domestik:deploy"`, `variables: {INPUT_ENV: prod, INPUT_TAG: ""}`, `needs: ["domestik:promote"]`, règle sur `main`) quand vous en avez besoin.

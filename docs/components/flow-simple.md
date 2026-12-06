@@ -9,22 +9,24 @@ Le pipeline Simple complet du client, en un seul include : il assemble les compo
 | push d'une branche (hors `main`) | `domestik:branch-rules`, `domestik:lint`, `domestik:test`, `domestik:build` (contrôle, sans push) | — | — |
 | MR vers `main` | `domestik:branch-rules`, `domestik:lint`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan` | `build-<id du pipeline>` (temporaire) | — |
 | merge de travail sur `main` | `domestik:branch-rules`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan`, `domestik:deploy-dev`, `domestik:changelog` | `dev-<sha court>` | dev |
-| MR de release `domestik/release` → `main` | `domestik:branch-rules` (la MR ne change que `CHANGELOG.md`) | — | — |
-| merge de la MR de release | `domestik:branch-rules`, `domestik:release-tag`, `domestik:promote`, `domestik:deploy-prod` | `x.y.z` (digest de la dernière image dev) | prod, auto ou manuel |
+| MR de release `domestik/release` → `main` | `domestik:branch-rules`, `domestik:release-check` (échoue si la MR change autre chose que `CHANGELOG.md`) | — | — |
+| merge de la MR de release | `domestik:branch-rules`, `domestik:release-version`, `domestik:promote`, `domestik:release-tag`, `domestik:deploy-prod` | `x.y.z` (digest de l'image dev d'où la MR de release est partie) | prod, auto ou manuel |
 | toujours | `domestik / status` (dernier stage) | | |
 
 Fonctionnement :
 
-- À chaque merge de travail sur `main`, une fois `main` déployé en dev, [changelog](changelog.md) calcule la version suivante depuis le dernier tag `v*` (`feat` → mineure, `fix` → patch, `!`/`BREAKING CHANGE` → majeure, hors convention → patch, `0.1.0` sans tag) et ouvre ou met à jour l'unique MR `domestik/release` → `main`, qui ne modifie que `CHANGELOG.md`. Rien depuis le dernier tag : rien n'est ouvert.
-- Le merge de cette MR est reconnu à son message de commit : il contient `domestik/release` (merge commit) ou `chore(release): ` (squash, fast-forward). [release-tag](release-tag.md) lit la version dans `CHANGELOG.md` et crée `vx.y.z`, [promote](promote.md) publie sous `x.y.z` l'image `dev-<sha court>` du commit précédent sur `main` (le dernier merge de travail, celle qui tourne en dev), après avoir vérifié que seul `CHANGELOG.md` diffère, puis `deploy` met la prod à jour.
+- À chaque merge de travail sur `main`, une fois `main` déployé en dev, [changelog](changelog.md) calcule la version suivante depuis le dernier tag `v*` (`feat` → mineure, `fix` → patch, `!`/`BREAKING CHANGE` → majeure, hors convention → patch) et ouvre ou met à jour l'unique MR `domestik/release` → `main`, qui ne modifie que `CHANGELOG.md`. Rien depuis le dernier tag : rien n'est ouvert. **Dépôt sans tag `v*` : la première MR de release propose `0.1.0`**, quels que soient les commits (pas de saut direct en `1.0.0` : renommez la version dans la MR si vous voulez une autre première version).
+- La MR de release a son propre pipeline : `domestik:release-check` (stage `test`) échoue si elle change autre chose que `CHANGELOG.md` (un commit ajouté à la main sur `domestik/release` publierait du code jamais déployé en dev). Sans ce job, GitLab ne créerait pas de pipeline (jobs `.pre`/`.post` seuls) et la MR n'aurait pas de check.
+- Le merge de cette MR est reconnu à son message de commit, ancré au début et sensible à la casse : il commence par `Merge branch 'domestik/release' ` (merge commit) ou par `chore(release): ` (squash, fast-forward, titre de la MR). Sur GitHub : `chore(release): ` (squash, rebase) ou `Merge pull request #<n> from <owner>/domestik/release` (merge commit) ; les fonctions `startsWith`/`contains` de GitHub ignorent la casse. **Ne modifiez pas ce message au merge** : sinon le merge passe pour un merge de travail, et [changelog](changelog.md) échoue en le signalant (`HEAD` ne change que `CHANGELOG.md` d'une version non taguée) au lieu de rouvrir la même MR.
+- Au merge, [release-tag](release-tag.md) (`domestik:release-version`) lit la version dans `CHANGELOG.md` et vérifie que `vx.y.z` est libre ; [promote](promote.md) publie sous `x.y.z` l'image `dev-<sha court>` de la base de la branche `domestik/release` (`HEAD^2^1`, ou `HEAD^1` après un squash : le merge de travail d'où la MR est partie, celui qui tourne en dev), après avoir vérifié que seul `CHANGELOG.md` diffère — si `main` a avancé depuis, la release est refusée jusqu'à ce que la MR de release soit rafraîchie par le pipeline du nouveau merge ; ensuite seulement `domestik:release-tag` crée `vx.y.z`, et `deploy` met la prod à jour.
 
 Garanties :
 
-- `push` et `promote` ne sont **jamais** dans le même pipeline ; les déploiements attendent `domestik:test` et `domestik:scan` (dev) ou `domestik:promote` (prod).
+- `push` et `promote` ne sont **jamais** dans le même pipeline ; `domestik:push` attend `domestik:test` (et `domestik:lint` dans une MR) : rien n'est publié dans Harbor avant les tests ; les déploiements attendent `domestik:test` et `domestik:scan` (dev) ou `domestik:promote` (prod) ; le tag `vx.y.z` n'est créé qu'après un `promote` réussi.
 - Un déploiement à la fois par environnement ; `deploy` refuse une révision plus ancienne que celle en place.
 - Pas de pipeline de tag ; sur GitLab, une branche dont la MR est ouverte n'a que le pipeline de MR, et la branche `domestik/release` n'a que le sien.
 
-Les jobs GitLab portent les noms des composants unitaires (`domestik:test`…) : le client les surcharge par leur nom. Sur GitHub, les jobs s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan), `deploy-dev`, `changelog`, `release` (release-tag et promote), `deploy-prod` ou `deploy-prod-manual`, `status`.
+Les jobs GitLab portent les noms des composants unitaires (`domestik:test`…) : le client les surcharge par leur nom. Sur GitHub, les jobs s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan, après `test` et `lint`), `release-check`, `deploy-dev`, `changelog`, `release` (étapes `release-version`, `promote`, `release-tag`), `deploy-prod` ou `deploy-prod-manual`, `status`. Le workflow appelle les actions du catalogue en `@v1` : le tag flottant de la version majeure, déplacé à chaque release du catalogue (vous recevez les correctifs de la v1 sans changer votre fichier).
 
 ## Entrées
 
@@ -35,7 +37,7 @@ Les jobs GitLab portent les noms des composants unitaires (`domestik:test`…) :
 
 ## Sorties
 
-Aucune : le pipeline produit les images dans Harbor, les commits de `envs/<env>/image.yaml` dans le repo de config, la MR de release (`CHANGELOG.md`) et le tag `vx.y.z`. Les sorties des jobs (`DOMESTIK_DIGEST`, `DOMESTIK_TAG`, `DOMESTIK_VERSION`) passent d'un job à l'autre.
+Aucune : le pipeline produit les images dans Harbor, les commits de `envs/<env>/image.yaml` dans le repo de config, la MR de release (`CHANGELOG.md`) et le tag `vx.y.z`. Les sorties des jobs (`DOMESTIK_DIGEST`, `DOMESTIK_TAG`, `DOMESTIK_VERSION`, `DOMESTIK_RELEASE`) passent d'un job à l'autre.
 
 ## Variables et secrets
 
@@ -49,9 +51,13 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
 | `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config |
-| `DOMESTIK_RELEASE_TOKEN` | oui | jeton qui pousse `domestik/release`, ouvre la MR de release et crée le tag (GitLab : project access token, scopes `api` et `write_repository`). Sur GitHub, sans lui `github.token` sert, mais la PR de release ne déclenche alors aucun run et n'a pas son check `domestik / status`. |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (scopes `api` et `write_repository` ; rôle Maintainer si les tags `v*` sont protégés) qui pousse `domestik/release`, ouvre la MR de release et crée le tag ; ses pushs déclenchent le pipeline de la MR. |
 
-Sur GitHub, le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write` et `pull-requests: write` (changelog, tag).
+Sur GitHub, aucun jeton de release : `github.token` pousse `domestik/release`, ouvre la PR et crée le tag. Ses pushs ne déclenchent aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit de la PR, après avoir vérifié qu'il ne change que `CHANGELOG.md`. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages du dépôt, posés par l'opérateur :
+
+- **Settings → Actions → General → « Allow GitHub Actions to create and approve pull requests »** : sans lui, `changelog` ne peut pas ouvrir la PR de release ;
+- la règle de branche de `main` exige le check `domestik / status` **sans l'épingler à l'app GitHub Actions** (source « any source ») : le statut de la PR de release est un statut de commit posé par `github.token`, pas un check run ;
+- les tags `v*` sont protégés (règle de tag : seuls la CI et les mainteneurs les créent ; DOM-47).
 
 ## Exemple GitLab
 
@@ -77,6 +83,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  statuses: write
 jobs:
   # Le nom du job donne le check requis : « domestik / status ».
   domestik:
@@ -100,7 +107,7 @@ include:
     - npm run test:ci
 ```
 
-Garder les `needs` des jobs de déploiement si vous les redéfinissez (`domestik:test`, `domestik:scan`, `domestik:push` ; `domestik:promote` pour la prod). Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
+Garder les `needs` si vous redéfinissez un job : `domestik:push` attend `domestik:build`, `domestik:test` et `domestik:lint` (optionnel) ; les déploiements `domestik:test`, `domestik:scan`, `domestik:push` (dev) ou `domestik:release-version` et `domestik:promote` (prod) ; `domestik:release-tag` attend `domestik:promote`. Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
 
 ## Compatibilité
 

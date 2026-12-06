@@ -1,4 +1,4 @@
-# Généré par make generate depuis gitlab/flow-gitflow.yml et scripts/branch-rules.sh, scripts/lint.sh, scripts/test.sh, scripts/build.sh, scripts/push.sh, scripts/scan.sh, scripts/deploy.sh, scripts/deploy.sh, scripts/changelog.sh, scripts/release-tag.sh, scripts/promote.sh, scripts/deploy.sh : ne pas modifier ici.
+# Généré par make generate depuis gitlab/flow-gitflow.yml et scripts/branch-rules.sh, scripts/lint.sh, scripts/test.sh, scripts/build.sh, scripts/push.sh, scripts/scan.sh, scripts/deploy.sh, scripts/deploy.sh, scripts/changelog.sh, scripts/release-tag.sh, scripts/promote.sh, scripts/release-tag.sh, scripts/deploy.sh : ne pas modifier ici.
 # Source du composant de flow Gitflow (voir tools/gentemplates) : le pipeline complet du client,
 # assemblé à partir des composants unitaires selon le tableau 7.1 de la spec (Gitflow).
 #
@@ -7,11 +7,13 @@
 #   push develop              branch-rules, test, build, push dev-<sha>, scan, deploy-dev
 #   push release/*, hotfix/*  branch-rules, test, build, push x.y.z-rc.<iid>, scan, deploy-staging,
 #                             changelog (CHANGELOG.md de la branche)
-#   push main (merge)         branch-rules, release-tag, promote (dernier rc), deploy-prod
+#   push main (merge)         branch-rules, release-version, promote (dernier rc de la branche
+#                             fusionnée), release-tag, deploy-prod ; hors release (domestik/ci-*) :
+#                             ces jobs ne font rien
 #   toujours                  domestik / status (dernier stage)
 #
-# push et promote ne sont jamais dans le même pipeline (un seul DOMESTIK_DIGEST). Les deploy
-# attendent test et scan (needs explicites). Les jobs gardent les noms des composants unitaires
+# push et promote ne sont jamais dans le même pipeline (un seul DOMESTIK_DIGEST). push attend test
+# (et lint), les deploy attendent test et scan (needs explicites). Les jobs gardent les noms des composants unitaires
 # (domestik:test…) : le client les surcharge par leur nom.
 spec:
   description: "Pipeline Gitflow complet : feature/*, develop, release/*, hotfix/*, main, avec les composants du catalogue. Documentation : docs/components/flow-gitflow.md"
@@ -56,8 +58,10 @@ workflow:
       #   branch  branche poussée, ou branche source de la MR, obligatoire
       #   target  branche cible de la MR ; vide pour un push
       # Gitflow :
-      #   noms       main, develop, feature/<nom>, release/x.y.z, hotfix/x.y.z
-      #   cibles     main     <- release/x.y.z, hotfix/x.y.z
+      #   noms       main, develop, feature/<nom>, release/x.y.z, hotfix/x.y.z ; domestik/ci-setup et
+      #              domestik/ci-flow (branches de l'opérateur : mise en place et changement du fichier CI)
+      #   cibles     main     <- release/x.y.z, hotfix/x.y.z, domestik/ci-setup, domestik/ci-flow (ces
+      #                          deux merges ne sont pas des releases : rien n'est tagué ni déployé)
       #              develop  <- feature/*, release/*, hotfix/*, main (retour après une release)
       #              release/x.y.z, hotfix/x.y.z <- feature/* (correctifs de stabilisation)
       # Simple : toute branche, toute MR (le flow n'impose pas de noms).
@@ -332,6 +336,7 @@ workflow:
       kind() {
         case "$1" in
           main | develop) echo "$1" ;;
+          domestik/ci-setup | domestik/ci-flow) echo operator ;;
           feature/?*) echo feature ;;
           release/* | hotfix/*)
             if (valid_version "${1#*/}") 2>/dev/null; then echo "${1%%/*}"; fi
@@ -350,8 +355,8 @@ workflow:
 
       dst="$(kind "$target")"
       case "$dst:$src" in
-        main:release | main:hotfix) ;;
-        main:*) die "merge request $branch -> $target refused: only release/x.y.z and hotfix/x.y.z branches merge into main" ;;
+        main:release | main:hotfix | main:operator) ;;
+        main:*) die "merge request $branch -> $target refused: only release/x.y.z and hotfix/x.y.z branches (and the operator branches domestik/ci-setup, domestik/ci-flow) merge into main" ;;
         develop:feature | develop:release | develop:hotfix | develop:main) ;;
         develop:*) die "merge request $branch -> $target refused: develop takes feature/*, release/*, hotfix/* and main" ;;
         release:feature | hotfix:feature) ;;
@@ -1410,13 +1415,17 @@ workflow:
 # MR : tag temporaire build-<pipeline> (scan Harbor, nettoyé par la rétention) ; develop :
 # dev-<sha court> ; release/hotfix : x.y.z-rc.<n>, n = numéro du pipeline dans le projet.
 "domestik:push":
-  stage: build
+  stage: test
   image:
     name: "gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b"
     entrypoint: [""]
+  # Rien n'est publié dans le registre avant que test (et lint, s'il est dans le pipeline) passe.
   needs:
     - job: "domestik:build"
       artifacts: true
+    - job: "domestik:test"
+    - job: "domestik:lint"
+      optional: true
   variables:
     DOMESTIK_OUTPUT: push.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
@@ -2113,6 +2122,8 @@ workflow:
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
       # Comportement :
+      #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
+      #     pas d'entrée tag : rien à déployer, code 0 ;
       #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
@@ -2379,6 +2390,10 @@ workflow:
       }
       # --- fin de scripts/lib.sh ---
 
+      if [ -z "${INPUT_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+        log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to deploy"
+        exit 0
+      fi
       need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
       env_name="$(input env)"
       case "$env_name" in
@@ -2567,6 +2582,8 @@ workflow:
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
       # Comportement :
+      #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
+      #     pas d'entrée tag : rien à déployer, code 0 ;
       #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
@@ -2833,6 +2850,10 @@ workflow:
       }
       # --- fin de scripts/lib.sh ---
 
+      if [ -z "${INPUT_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+        log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to deploy"
+        exit 0
+      fi
       need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
       env_name="$(input env)"
       case "$env_name" in
@@ -3009,7 +3030,7 @@ workflow:
       # Composant changelog : tient CHANGELOG.md à jour à partir des Conventional Commits (git-cliff).
       #
       # Entrées :
-      #   mode     gitflow|simple, obligatoire
+      #   mode     gitflow|simple|check, obligatoire
       #     gitflow  sur release/x.y.z ou hotfix/x.y.z : version = nom de la branche ; la section x.y.z de
       #              CHANGELOG.md est (ré)écrite à partir des commits depuis le dernier tag v*, commitée
       #              et poussée sur cette branche. Aucun appel d'API.
@@ -3017,18 +3038,29 @@ workflow:
       #              mineure, fix -> patch, ! ou BREAKING CHANGE -> majeure, hors convention -> patch,
       #              « Others ») ; 0.1.0 sans tag. La branche domestik/release est recréée depuis HEAD
       #              avec ce seul changement de CHANGELOG.md, puis la MR/PR domestik/release -> main est
-      #              ouverte, ou mise à jour si elle existe.
+      #              ouverte, ou mise à jour si elle existe. Garde-fou : si HEAD ne change que
+      #              CHANGELOG.md par rapport à HEAD^1 et que la première version du CHANGELOG n'est pas
+      #              taguée, c'est un merge de la MR de release que le flow n'a pas reconnu (message de
+      #              commit modifié) : échec explicite, au lieu de rouvrir la même MR en boucle.
+      #     check    contrôle de la MR/PR de release (job domestik:release-check des flows) : échoue si
+      #              HEAD change autre chose que CHANGELOG.md par rapport à base. Ni jeton, ni API.
+      #   Sur GitHub (gitflow et simple), les pushs faits avec github.token ne déclenchent aucun
+      #   workflow : après avoir vérifié que le commit poussé ne change que CHANGELOG.md par rapport à
+      #   son parent, le composant pose lui-même le statut de commit « domestik / status » = success
+      #   sur ce commit (API statuses, permission statuses: write), pour que la PR ait son check requis.
       #   branch   branche du pipeline (GitLab $CI_COMMIT_BRANCH, GitHub github.ref_name), obligatoire
       #   target   branche cible de la MR de release (simple ; défaut main)
       #   config   configuration git-cliff du dépôt (défaut cliff.toml s'il existe ; sinon celle du
       #            composant, ci-dessous)
+      #   base     check : commit de base de la MR (GitLab $CI_MERGE_REQUEST_DIFF_BASE_SHA ; défaut
+      #            HEAD^1, le premier parent du commit de merge que GitHub teste pour une PR)
       #   repository  GitHub seulement : owner/repo (github.repository)
       # Rien depuis le dernier tag : aucun commit, aucun appel d'API, code 0.
       # Sortie : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION).
-      # Variables : DOMESTIK_RELEASE_TOKEN (secret : jeton qui pousse la branche et ouvre la MR ; ses
-      # pushs déclenchent un pipeline, au contraire de GITHUB_TOKEN), DOMESTIK_RELEASE_USER (défaut
-      # x-access-token). GitLab : CI_API_V4_URL, CI_PROJECT_ID.
-      # Outils : git, git-cliff ; simple : curl et jq (GitLab), gh (GitHub). Installés avec apk s'ils
+      # Variables : DOMESTIK_RELEASE_TOKEN (gitflow, simple : jeton qui pousse la branche et ouvre la
+      # MR ; GitLab : secret du projet, ses pushs déclenchent un pipeline ; GitHub : github.token),
+      # DOMESTIK_RELEASE_USER (défaut x-access-token). GitLab : CI_API_V4_URL, CI_PROJECT_ID.
+      # Outils : git, git-cliff ; curl et jq (simple, GitLab), gh (GitHub). Installés avec apk s'ils
       # manquent, dans l'image alpine du job.
       # --- scripts/lib.sh ---
       # Bibliothèque commune des scripts de composants du catalogue Domestik.
@@ -3287,21 +3319,56 @@ workflow:
       target="$(input target main)"
       release_branch=domestik/release
       case "$mode" in
-        gitflow | simple) ;;
-        *) die "unknown mode: $mode (gitflow or simple)" ;;
+        gitflow | simple | check) ;;
+        *) die "unknown mode: $mode (gitflow, simple or check)" ;;
       esac
+
+      # Contrôle de la MR/PR de release : rien d'autre que CHANGELOG.md.
+      if [ "$mode" = check ]; then
+        ensure_pkgs git
+        trust_cwd
+        base="$(input base 'HEAD^1')"
+        git rev-parse -q --verify "$base^{commit}" >/dev/null \
+          || die "base commit $base not found in the clone (full history needed)"
+        files="$(git diff --name-only "$base" HEAD)" || die "git diff $base HEAD failed"
+        others="$(printf '%s\n' "$files" | grep -vx -e 'CHANGELOG.md' -e '' || true)"
+        if [ -n "$others" ]; then
+          log "files changed by the release branch, apart from CHANGELOG.md:"
+          printf '%s\n' "$others" | head -n 50 | sed 's/^/  /' >&2
+          die "the release merge request may only change CHANGELOG.md (written by the changelog job): merging it would release code that was never deployed to dev"
+        fi
+        log "the release merge request only changes CHANGELOG.md"
+        exit 0
+      fi
+
       need_env DOMESTIK_RELEASE_TOKEN
-      platform=
-      if [ "$mode" = simple ]; then
-        platform="$(ci_platform)"
-        if [ "$platform" = gitlab ]; then ensure_pkgs git git-cliff curl jq; else ensure_pkgs git git-cliff gh:github-cli; fi
+      # gitflow n'appelle aucune API hors GitHub (statut de commit) : plateforme indéterminée acceptée.
+      if [ "$mode" = simple ]; then platform="$(ci_platform)"; else platform="$( (ci_platform) 2>/dev/null || echo other)"; fi
+      if [ "$platform" = github ]; then
+        ensure_pkgs git git-cliff gh:github-cli
+      elif [ "$mode" = simple ]; then
+        ensure_pkgs git git-cliff curl jq
       else
         ensure_pkgs git git-cliff
       fi
+      repository=
+      if [ "$platform" = github ]; then repository="$(input repository)"; fi
 
       work="$(mktemp -d)"
       trap 'rm -rf "$work"' EXIT
       trust_cwd
+
+      # Garde-fou (simple) : un merge de la MR de release non reconnu par le flow arrive ici comme un
+      # merge de travail. Il ne change que CHANGELOG.md et sa version n'est pas taguée : on s'arrête.
+      if [ "$mode" = simple ] && parent="$(git rev-parse -q --verify 'HEAD^1')" && [ -f CHANGELOG.md ]; then
+        if [ "$(git diff --name-only "$parent" HEAD)" = CHANGELOG.md ]; then
+          first="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
+          if [ -n "$first" ] && (valid_version "$first") 2>/dev/null \
+            && ! git rev-parse -q --verify "refs/tags/v$first" >/dev/null; then
+            die "HEAD only changes CHANGELOG.md (release $first) but tag v$first does not exist: this is a merge of the release merge request that the flow did not recognize (its commit message must start with \"Merge branch 'domestik/release'\" or \"chore(release): \"). Nothing was released: release $first by hand (release-tag, promote, deploy) or revert this merge"
+          fi
+        fi
+      fi
 
       config="$(input config "")"
       if [ -z "$config" ] && [ -f cliff.toml ]; then config=cliff.toml; fi
@@ -3439,7 +3506,23 @@ workflow:
         die "push to $_ref refused: $(head -c 500 "$work/err")"
       }
 
+      # commit_status SHA : sur GitHub, statut « domestik / status » = success sur SHA, s'il ne change
+      # que CHANGELOG.md par rapport à son parent (ou rien). Ailleurs, rien.
+      commit_status() {
+        [ "$platform" = github ] || return 0
+        _changed="$(git diff --name-only "$1^1" "$1")" || die "git diff $1^1 $1 failed"
+        case "$_changed" in
+          '' | CHANGELOG.md) ;;
+          *) die "commit $1 changes more than CHANGELOG.md: no domestik / status posted" ;;
+        esac
+        gh api -X POST "repos/$repository/statuses/$1" -f state=success -f "context=domestik / status" \
+          -f "description=CHANGELOG.md only, checked by the domestik changelog job" >/dev/null 2>"$work/err" \
+          || die "cannot set the domestik / status commit status on $1: $(head -c 300 "$work/err")"
+        log "domestik / status set to success on $1 (CHANGELOG.md only: pushes with github.token start no workflow)"
+      }
+
       title="chore(release): $version"
+      if [ "$platform" = github ]; then release_auth "$work"; fi
       if [ "$mode" = gitflow ]; then
         git add CHANGELOG.md
         if git diff --cached --quiet; then
@@ -3452,6 +3535,7 @@ workflow:
             log "warning: $branch moved on since this pipeline started: CHANGELOG.md is left to the newer pipeline"
           else
             log "CHANGELOG.md updated on $branch ($version)"
+            commit_status "$(git rev-parse HEAD)"
           fi
         fi
         output version "$version"
@@ -3466,12 +3550,13 @@ workflow:
       git "$@" push --quiet --force "$remote" "HEAD:refs/heads/$release_branch" 2>"$work/err" \
         || die "push of $release_branch refused: $(head -c 500 "$work/err")"
       log "$release_branch pushed ($version)"
+      commit_status "$(git rev-parse HEAD)"
 
       body="Release $version, prepared by Domestik from the commits since ${last:-the first commit}. Merging it tags v$version and deploys to production.
 
       $(cat "$work/section")"
-      release_auth "$work"
       if [ "$platform" = gitlab ]; then
+        release_auth "$work"
         q="state=opened&source_branch=$(printf '%s' "$release_branch" | sed 's|/|%2F|g')&target_branch=$target"
         code="$(gitlab_api "$work" GET "merge_requests?$q")"
         case "$code" in
@@ -3495,7 +3580,6 @@ workflow:
         esac
         log "$what $release_branch -> $target: $(jq -r '.web_url // empty' "$work/body")"
       else
-        repository="$(input repository)"
         number="$(gh pr list --repo "$repository" --head "$release_branch" --base "$target" --state open \
           --json number --jq '.[0].number // empty' 2>"$work/err")" || die "gh pr list failed: $(head -c 300 "$work/err")"
         printf '%s' "$body" >"$work/body.md"
@@ -3512,7 +3596,12 @@ workflow:
       output version "$version"
       printf '%s\n' "$version"
 
-"domestik:release-tag":
+# Release sur main, en trois temps : release-version calcule la version (DOMESTIK_VERSION) et
+# vérifie que le tag est libre, promote publie l'image, release-tag crée le tag vx.y.z ensuite
+# seulement (un promote en échec ne laisse pas de tag).
+# Un merge sur main qui n'est pas une release (branches de l'opérateur domestik/ci-setup,
+# domestik/ci-flow) : DOMESTIK_RELEASE=false, promote, release-tag et deploy-prod ne font rien.
+"domestik:release-version":
   stage: build
   image:
     name: "alpine:3.22"
@@ -3520,26 +3609,33 @@ workflow:
   variables:
     INPUT_MODE: gitflow
     INPUT_SHA: $CI_COMMIT_SHA
-    DOMESTIK_OUTPUT: release-tag.env
+    INPUT_CREATE: "false"
+    DOMESTIK_OUTPUT: release-version.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
   script:
     - |
-      # Composant release-tag : crée le tag Git vx.y.z du commit de release sur main.
+      # Composant release-tag : version de la release du commit sur main, et tag Git vx.y.z.
       #
       # Entrées :
       #   mode        gitflow|simple, obligatoire
       #     gitflow   version = branche source de la MR/PR fusionnée (release/x.y.z ou hotfix/x.y.z),
       #               lue par l'API (GitLab : commits/:sha/merge_requests ; GitHub : commits/:sha/pulls),
       #               à défaut dans le message du commit de merge (« Merge branch 'release/1.4.0' … »,
-      #               « Merge pull request #12 from owner/release/1.4.0 »)
+      #               « Merge pull request #12 from owner/release/1.4.0 »). Aucune branche de release
+      #               fusionnée (merge des branches d'opérateur domestik/ci-setup, domestik/ci-flow) :
+      #               pas de release, code 0, sortie release=false sans version ; si l'API n'a pas pu être
+      #               lue, échec (impossible de savoir)
       #     simple    version = première entrée « ## [x.y.z] » de CHANGELOG.md (écrite par changelog)
       #   sha         commit à taguer (GitLab $CI_COMMIT_SHA, GitHub github.sha), obligatoire
+      #   create      true (défaut) : crée le tag ; false : calcule et contrôle seulement (job
+      #               domestik:release-version des flows, avant promote ; le tag est créé après)
       #   repository  GitHub seulement : owner/repo (github.repository)
       # Tag déjà présent sur ce commit (pipeline relancé) : succès sans rien créer ; sur un autre
       # commit : échec (les versions sont immuables).
-      # Sortie : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION).
+      # Sorties : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION) ;
+      # release (true ou false, GitLab : DOMESTIK_RELEASE ; promote et deploy ne font rien avec false).
       # Variables : DOMESTIK_RELEASE_TOKEN (secret : jeton qui crée le tag). GitLab : CI_API_V4_URL,
       # CI_PROJECT_ID.
       # Outils : git ; curl et jq (GitLab) ou gh (GitHub), installés avec apk s'ils manquent.
@@ -3797,9 +3893,14 @@ workflow:
 
       mode="$(input mode)"
       sha="$(input sha)"
+      create="$(input create true)"
       case "$mode" in
         gitflow | simple) ;;
         *) die "unknown mode: $mode (gitflow or simple)" ;;
+      esac
+      case "$create" in
+        true | false) ;;
+        *) die "invalid create: $create (true or false)" ;;
       esac
       case "$sha" in
         *[!0-9a-f]* | '') die "invalid sha: $sha" ;;
@@ -3832,15 +3933,19 @@ workflow:
       else
         # Branche source de la MR/PR fusionnée, par l'API.
         branches=
+        api=ok
         if [ "$platform" = gitlab ]; then
           code="$(gitlab_api "$work" GET "repository/commits/$sha/merge_requests")"
           case "$code" in
             2??) branches="$(jq -r '.[] | select(.target_branch == "main" or .target_branch == null) | .source_branch // empty' "$work/body" 2>/dev/null || true)" ;;
-            *) log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message" ;;
+            *)
+              api=failed
+              log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message"
+              ;;
           esac
-        else
-          branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")" \
-            || log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
+        elif ! branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")"; then
+          api=failed
+          log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
         fi
         for b in $branches; do
           version="$(version_of_branch "$b")"
@@ -3854,7 +3959,12 @@ workflow:
           version="$(printf '%s\n' "$msg" | grep -oE '(release|hotfix)/[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 | sed 's#^[a-z]*/##' || true)"
           if [ -n "$version" ]; then log "version read from the merge commit message"; fi
         fi
-        [ -n "$version" ] || die "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha (merge request and merge commit message): main only takes release and hotfix merges in gitflow"
+        if [ -z "$version" ]; then
+          [ "$api" = ok ] || die "no release/x.y.z or hotfix/x.y.z branch found for commit $sha, and its merge requests could not be read: cannot tell whether it is a release"
+          log "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha: no release in this pipeline (nothing to tag, promote or deploy)"
+          output release false
+          exit 0
+        fi
         (valid_version "$version") || die "invalid version in the merged branch name: $version"
       fi
       tag="v$version"
@@ -3882,6 +3992,8 @@ workflow:
       if [ -n "$existing" ]; then
         [ "$existing" = "$sha" ] || die "tag $tag already exists on another commit ($existing): versions are immutable"
         log "tag $tag already exists on $sha"
+      elif [ "$create" = false ]; then
+        log "tag $tag is free: it is created once the image is promoted"
       else
         if [ "$platform" = gitlab ]; then
           jq -nc --arg t "$tag" --arg r "$sha" '{tag_name: $t, ref: $r}' >"$work/tag.json"
@@ -3897,19 +4009,20 @@ workflow:
         log "tag $tag created on $sha"
       fi
       output version "$version"
+      output release true
       printf '%s\n' "$version"
   artifacts:
     reports:
-      dotenv: release-tag.env
+      dotenv: release-version.env
 
-# Candidat : le plus grand x.y.z-rc.<n> du registre ; version : DOMESTIK_VERSION (release-tag).
+# Candidat : le plus grand x.y.z-rc.<n> construit depuis la branche de release fusionnée (HEAD^2).
 "domestik:promote":
   stage: deploy
   image:
     name: "alpine:3.22"
     entrypoint: [""]
   needs:
-    - job: "domestik:release-tag"
+    - job: "domestik:release-version"
       artifacts: true
   variables:
     INPUT_CANDIDATE_FROM: rc
@@ -3928,12 +4041,18 @@ workflow:
       #                     candidate_from
       #   candidate_from    calcul du candidat, au lieu de candidate_tag (flows) :
       #                       rc      le plus grand <release_tag>-rc.<n> du registre (tri numérique sur n,
-      #                               crane ls) : le dernier rc de la branche release/hotfix (Gitflow)
-      #                       parent  dev-<8 premiers caractères du premier parent de HEAD> : l'image du
-      #                               dernier merge de travail sur main, avant le merge de la MR de
-      #                               release qui ne change que CHANGELOG.md (Simple)
+      #                               crane ls) construit depuis la branche de release fusionnée : son
+      #                               label de révision est un ancêtre de la tête de cette branche (HEAD^2,
+      #                               second parent du merge ; HEAD sans merge commit). Les rc d'une autre
+      #                               branche du même numéro sont ignorés (Gitflow)
+      #                       parent  dev-<8 premiers caractères de la base de la branche de release> :
+      #                               HEAD^2^1 (premier parent de la branche domestik/release fusionnée),
+      #                               HEAD^1 sans merge commit (squash, fast-forward). C'est l'image du
+      #                               merge de travail sur main d'où la MR de release est partie ; si main
+      #                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple)
       #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
-      #                     release-tag), obligatoire
+      #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
+      #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0
       #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
       #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
       #                     valeur qui le contredit fait échouer le composant.
@@ -4195,6 +4314,10 @@ workflow:
       }
       # --- fin de scripts/lib.sh ---
 
+      if [ -z "${INPUT_RELEASE_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+        log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to promote"
+        exit 0
+      fi
       need_env DOMESTIK_IMAGE
       candidate_tag="$(input candidate_tag "")"
       candidate_from="$(input candidate_from "")"
@@ -4217,23 +4340,43 @@ workflow:
       # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
       trust_cwd
 
+      # revision IMAGE : label org.opencontainers.image.revision de IMAGE (vide s'il n'y en a pas).
+      revision() {
+        crane config "$1" >"$work/config.json" </dev/null || die "cannot read the configuration of image $1"
+        tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p'
+      }
+
       case "$candidate_from" in
         rc)
           crane ls "$DOMESTIK_IMAGE" >"$work/tags" 2>"$work/err" || die "cannot list the tags of $DOMESTIK_IMAGE ($(head -c 300 "$work/err"))"
           prefix="$release_tag-rc."
-          best=-1
+          # Numéros des rc de la release, du plus grand au plus petit.
           while IFS= read -r t; do
             case "$t" in "$prefix"*) ;; *) continue ;; esac
             n="${t#"$prefix"}"
             case "$n" in '' | *[!0-9]*) continue ;; esac
-            if [ "$n" -gt "$best" ]; then best="$n"; fi
-          done <"$work/tags"
-          [ "$best" -ge 0 ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
-          candidate_tag="$prefix$best"
+            printf '%s\n' "$n"
+          done <"$work/tags" | sort -rn >"$work/rcs"
+          [ -s "$work/rcs" ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
+          # Tête de la branche de release fusionnée : second parent du merge, HEAD sans merge commit.
+          merged="$(git rev-parse --verify -q 'HEAD^2' || git rev-parse HEAD)"
+          candidate_tag=
+          while IFS= read -r n; do
+            rev="$(revision "$DOMESTIK_IMAGE:$prefix$n")" || exit 1
+            if [ -n "$rev" ] && git merge-base --is-ancestor "$rev" "$merged" 2>/dev/null </dev/null; then
+              candidate_tag="$prefix$n"
+              break
+            fi
+            log "skipping $prefix$n: built from ${rev:-an unknown commit}, not from the merged release branch ($merged)"
+          done <"$work/rcs"
+          [ -n "$candidate_tag" ] || die "no $release_tag-rc.<n> image built from the merged release branch ($merged): build the release branch again"
           ;;
         parent)
-          parent="$(git rev-parse --verify -q 'HEAD^1')" || die "HEAD has no parent commit: cannot find the image of the previous commit on main"
-          candidate_tag="dev-$(printf '%s' "$parent" | cut -c1-8)"
+          # Base de la branche de release : premier parent de la branche fusionnée (merge commit), sinon
+          # premier parent de HEAD (squash, fast-forward).
+          base="$(git rev-parse --verify -q 'HEAD^2^1' || git rev-parse --verify -q 'HEAD^1')" \
+            || die "HEAD has no parent commit: cannot find the image the release merge request started from"
+          candidate_tag="dev-$(printf '%s' "$base" | cut -c1-8)"
           ;;
       esac
       valid_tag "$candidate_tag"
@@ -4246,8 +4389,7 @@ workflow:
 
       # Le label de l'image fait foi : candidate_commit ne sert que si l'image n'en a pas, et ne peut
       # jamais le contredire (sinon une entrée mal câblée désactiverait la vérification du code).
-      crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "cannot read the configuration of image $src"
-      label="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
+      label="$(revision "$DOMESTIK_IMAGE@$digest")" || exit 1
       if [ -n "$label" ] && [ -n "$commit" ]; then
         # Égaux si l'un est le préfixe de l'autre (SHA court ou complet).
         _n="${#label}"
@@ -4295,6 +4437,417 @@ workflow:
     reports:
       dotenv: promote.env
 
+"domestik:release-tag":
+  stage: deploy
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:promote"
+      artifacts: false
+  variables:
+    INPUT_MODE: gitflow
+    INPUT_SHA: $CI_COMMIT_SHA
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - |
+      # Composant release-tag : version de la release du commit sur main, et tag Git vx.y.z.
+      #
+      # Entrées :
+      #   mode        gitflow|simple, obligatoire
+      #     gitflow   version = branche source de la MR/PR fusionnée (release/x.y.z ou hotfix/x.y.z),
+      #               lue par l'API (GitLab : commits/:sha/merge_requests ; GitHub : commits/:sha/pulls),
+      #               à défaut dans le message du commit de merge (« Merge branch 'release/1.4.0' … »,
+      #               « Merge pull request #12 from owner/release/1.4.0 »). Aucune branche de release
+      #               fusionnée (merge des branches d'opérateur domestik/ci-setup, domestik/ci-flow) :
+      #               pas de release, code 0, sortie release=false sans version ; si l'API n'a pas pu être
+      #               lue, échec (impossible de savoir)
+      #     simple    version = première entrée « ## [x.y.z] » de CHANGELOG.md (écrite par changelog)
+      #   sha         commit à taguer (GitLab $CI_COMMIT_SHA, GitHub github.sha), obligatoire
+      #   create      true (défaut) : crée le tag ; false : calcule et contrôle seulement (job
+      #               domestik:release-version des flows, avant promote ; le tag est créé après)
+      #   repository  GitHub seulement : owner/repo (github.repository)
+      # Tag déjà présent sur ce commit (pipeline relancé) : succès sans rien créer ; sur un autre
+      # commit : échec (les versions sont immuables).
+      # Sorties : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION) ;
+      # release (true ou false, GitLab : DOMESTIK_RELEASE ; promote et deploy ne font rien avec false).
+      # Variables : DOMESTIK_RELEASE_TOKEN (secret : jeton qui crée le tag). GitLab : CI_API_V4_URL,
+      # CI_PROJECT_ID.
+      # Outils : git ; curl et jq (GitLab) ou gh (GitHub), installés avec apk s'ils manquent.
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] error: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "invalid variable name: $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "invalid variable name: $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} is unset or empty"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "command ${_cmd} not found in PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "input $1 is required ($_var is empty)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack not recognized: none of go.mod, composer.json, requirements.txt/pyproject.toml, package.json found (set the stack or script input)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # valid_tag TAG : échoue si TAG n'est pas un tag d'image valide ([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}).
+      valid_tag() {
+        case "$1" in
+          [A-Za-z0-9_]*) ;;
+          *) die "invalid tag: $1" ;;
+        esac
+        case "$1" in
+          *[!A-Za-z0-9_.-]*) die "invalid tag: $1" ;;
+        esac
+        [ "${#1}" -le 128 ] || die "invalid tag (longer than 128 characters)"
+      }
+
+      # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
+      valid_digest() {
+        _hex="${1#sha256:}"
+        case "$1:${#_hex}" in
+          sha256:*:64) ;;
+          *) die "invalid digest: $1" ;;
+        esac
+        case "$_hex" in
+          *[!0-9a-f]*) die "invalid digest: $1" ;;
+        esac
+      }
+
+      # ensure_pkgs COMMANDE[:PAQUET]… : installe avec apk (image alpine des jobs) les commandes
+      # absentes ; PAQUET vaut COMMANDE s'il est omis (gh:github-cli). Ne fait rien hors alpine.
+      # need_cmd vérifie ensuite.
+      ensure_pkgs() {
+        _missing=
+        _cmds=
+        for _spec in "$@"; do
+          _cmd="${_spec%%:*}"
+          _cmds="$_cmds $_cmd"
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing ${_spec#*:}"
+        done
+        if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
+          log "installing$_missing (apk)"
+          apk add --no-cache --quiet $_missing >&2
+        fi
+        need_cmd $_cmds
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "custom command: $1"
+        sh -ec "$1"
+      }
+
+      # trust_cwd : déclare le répertoire courant sûr pour git. Dans le conteneur d'un job GitHub, le
+      # dépôt appartient à l'utilisateur du runner, pas à root : sans cela git refuse toute commande
+      # (« dubious ownership »).
+      trust_cwd() {
+        git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+      }
+
+      # ci_platform : plateforme du job, gitlab ou github. DOMESTIK_PLATFORM l'impose (les actions
+      # GitHub la posent : gh-run.sh ne transmet pas les variables GITHUB_* au conteneur) ; sinon
+      # GITLAB_CI ou GITHUB_ACTIONS.
+      ci_platform() {
+        if [ -n "${DOMESTIK_PLATFORM:-}" ]; then
+          case "$DOMESTIK_PLATFORM" in
+            gitlab | github) echo "$DOMESTIK_PLATFORM" ;;
+            *) die "unknown DOMESTIK_PLATFORM: $DOMESTIK_PLATFORM (gitlab or github)" ;;
+          esac
+        elif [ -n "${GITLAB_CI:-}" ]; then
+          echo gitlab
+        elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+          echo github
+        else
+          die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
+      valid_version() {
+        case "$1" in
+          *.*.*.*) die "invalid version: $1 (x.y.z expected)" ;;
+          *.*.*) ;;
+          *) die "invalid version: $1 (x.y.z expected)" ;;
+        esac
+        _r="${1#*.}"
+        for _part in "${1%%.*}" "${_r%%.*}" "${_r#*.}"; do
+          case "$_part" in
+            '' | *[!0-9]* | 0?*) die "invalid version: $1 (x.y.z expected)" ;;
+          esac
+        done
+      }
+
+      # release_auth DIR : prépare les appels authentifiés avec DOMESTIK_RELEASE_TOKEN (secret).
+      #   GitLab : DIR/curl.cfg (0600), en-tête PRIVATE-TOKEN lu par curl -K ; le jeton n'est jamais
+      #            sur une ligne de commande ;
+      #   GitHub : GH_TOKEN exporté pour gh, GH_HOST si INPUT_SERVER_URL n'est pas github.com.
+      release_auth() {
+        need_env DOMESTIK_RELEASE_TOKEN
+        case "$(ci_platform)" in
+          gitlab)
+            need_env CI_API_V4_URL CI_PROJECT_ID
+            mkdir -p "$1"
+            (
+              umask 077
+              printf 'header = "PRIVATE-TOKEN: %s"\n' "$DOMESTIK_RELEASE_TOKEN" >"$1/curl.cfg"
+            )
+            ;;
+          github)
+            GH_TOKEN="$DOMESTIK_RELEASE_TOKEN"
+            export GH_TOKEN
+            _host="$(printf '%s' "${INPUT_SERVER_URL:-https://github.com}" | sed 's|^[a-z]*://||; s|[:/].*||')"
+            if [ "$_host" != github.com ]; then
+              GH_HOST="$_host"
+              export GH_HOST
+            fi
+            ;;
+        esac
+      }
+
+      # gitlab_api DIR MÉTHODE CHEMIN [FICHIER_JSON] : appel de l'API GitLab du projet
+      # ($CI_API_V4_URL/projects/$CI_PROJECT_ID/CHEMIN) avec DIR/curl.cfg (release_auth). Corps de la
+      # réponse dans DIR/body, code HTTP sur stdout (000 si curl échoue).
+      gitlab_api() {
+        set -- "$1" "$2" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/$3" "${4:-}"
+        if [ -n "$4" ]; then
+          curl -sS -K "$1/curl.cfg" -X "$2" -H 'Content-Type: application/json' --data "@$4" \
+            -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        else
+          curl -sS -K "$1/curl.cfg" -X "$2" -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        fi
+      }
+      # --- fin de scripts/lib.sh ---
+
+      mode="$(input mode)"
+      sha="$(input sha)"
+      create="$(input create true)"
+      case "$mode" in
+        gitflow | simple) ;;
+        *) die "unknown mode: $mode (gitflow or simple)" ;;
+      esac
+      case "$create" in
+        true | false) ;;
+        *) die "invalid create: $create (true or false)" ;;
+      esac
+      case "$sha" in
+        *[!0-9a-f]* | '') die "invalid sha: $sha" ;;
+      esac
+      [ "${#sha}" -eq 40 ] || [ "${#sha}" -eq 64 ] || die "invalid sha: $sha (full commit SHA expected)"
+      platform="$(ci_platform)"
+      if [ "$platform" = gitlab ]; then ensure_pkgs git curl jq; else ensure_pkgs git gh:github-cli; fi
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      trust_cwd
+      release_auth "$work"
+      repository=
+      if [ "$platform" = github ]; then repository="$(input repository)"; fi
+
+      # version_of_branch NOM : x.y.z si NOM est release/x.y.z ou hotfix/x.y.z, rien sinon.
+      version_of_branch() {
+        case "$1" in
+          release/* | hotfix/*) (valid_version "${1#*/}") 2>/dev/null && printf '%s\n' "${1#*/}" ;;
+        esac
+        return 0
+      }
+
+      version=
+      if [ "$mode" = simple ]; then
+        [ -f CHANGELOG.md ] || die "CHANGELOG.md not found: the release merge request must add it (changelog component)"
+        version="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
+        [ -n "$version" ] || die "no ## [x.y.z] entry in CHANGELOG.md: cannot tell which version to release"
+        (valid_version "$version") || die "first CHANGELOG.md entry is not a version: ## [$version]"
+      else
+        # Branche source de la MR/PR fusionnée, par l'API.
+        branches=
+        api=ok
+        if [ "$platform" = gitlab ]; then
+          code="$(gitlab_api "$work" GET "repository/commits/$sha/merge_requests")"
+          case "$code" in
+            2??) branches="$(jq -r '.[] | select(.target_branch == "main" or .target_branch == null) | .source_branch // empty' "$work/body" 2>/dev/null || true)" ;;
+            *)
+              api=failed
+              log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message"
+              ;;
+          esac
+        elif ! branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")"; then
+          api=failed
+          log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
+        fi
+        for b in $branches; do
+          version="$(version_of_branch "$b")"
+          if [ -n "$version" ]; then
+            log "merged branch: $b"
+            break
+          fi
+        done
+        if [ -z "$version" ]; then
+          msg="$(git log -1 --format=%B "$sha" 2>/dev/null || true)"
+          version="$(printf '%s\n' "$msg" | grep -oE '(release|hotfix)/[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 | sed 's#^[a-z]*/##' || true)"
+          if [ -n "$version" ]; then log "version read from the merge commit message"; fi
+        fi
+        if [ -z "$version" ]; then
+          [ "$api" = ok ] || die "no release/x.y.z or hotfix/x.y.z branch found for commit $sha, and its merge requests could not be read: cannot tell whether it is a release"
+          log "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha: no release in this pipeline (nothing to tag, promote or deploy)"
+          output release false
+          exit 0
+        fi
+        (valid_version "$version") || die "invalid version in the merged branch name: $version"
+      fi
+      tag="v$version"
+      log "version $version, tag $tag on $sha"
+
+      # Tag existant : accepté s'il désigne ce commit (pipeline relancé), refusé sinon.
+      existing=
+      if [ "$platform" = gitlab ]; then
+        code="$(gitlab_api "$work" GET "repository/tags/$tag")"
+        case "$code" in
+          200) existing="$(jq -r '.commit.id // empty' "$work/body")" ;;
+          404) ;;
+          *) die "cannot read tag $tag (HTTP $code): $(head -c 300 "$work/body")" ;;
+        esac
+      else
+        if existing="$(gh api "repos/$repository/git/ref/tags/$tag" --jq '.object.sha' 2>"$work/err")"; then
+          :
+        else
+          case "$(cat "$work/err")" in
+            *404* | *"Not Found"*) existing= ;;
+            *) die "cannot read tag $tag: $(head -c 300 "$work/err")" ;;
+          esac
+        fi
+      fi
+      if [ -n "$existing" ]; then
+        [ "$existing" = "$sha" ] || die "tag $tag already exists on another commit ($existing): versions are immutable"
+        log "tag $tag already exists on $sha"
+      elif [ "$create" = false ]; then
+        log "tag $tag is free: it is created once the image is promoted"
+      else
+        if [ "$platform" = gitlab ]; then
+          jq -nc --arg t "$tag" --arg r "$sha" '{tag_name: $t, ref: $r}' >"$work/tag.json"
+          code="$(gitlab_api "$work" POST repository/tags "$work/tag.json")"
+          case "$code" in
+            2??) ;;
+            *) die "cannot create tag $tag (HTTP $code): $(head -c 300 "$work/body")" ;;
+          esac
+        else
+          gh api -X POST "repos/$repository/git/refs" -f "ref=refs/tags/$tag" -f "sha=$sha" >/dev/null 2>"$work/err" \
+            || die "cannot create tag $tag: $(head -c 300 "$work/err")"
+        fi
+        log "tag $tag created on $sha"
+      fi
+      output version "$version"
+      output release true
+      printf '%s\n' "$version"
+
 "domestik:deploy-prod":
   stage: deploy
   image:
@@ -4302,6 +4855,8 @@ workflow:
     entrypoint: [""]
   resource_group: domestik-deploy-prod
   needs:
+    - job: "domestik:release-version"
+      artifacts: true
     - job: "domestik:promote"
       artifacts: true
   variables:
@@ -4327,6 +4882,8 @@ workflow:
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
       # Comportement :
+      #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
+      #     pas d'entrée tag : rien à déployer, code 0 ;
       #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
@@ -4593,6 +5150,10 @@ workflow:
       }
       # --- fin de scripts/lib.sh ---
 
+      if [ -z "${INPUT_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+        log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to deploy"
+        exit 0
+      fi
       need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
       env_name="$(input env)"
       case "$env_name" in

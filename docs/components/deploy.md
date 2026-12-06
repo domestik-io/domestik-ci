@@ -12,6 +12,7 @@ Sur GitLab, le job déclare `needs` sur `domestik:promote` et `domestik:push`, t
 
 Cas sans commit, qui réussissent (code 0) :
 
+- `DOMESTIK_RELEASE=false` (sortie de `release-tag` : merge sur `main` qui n'est pas une release) et pas d'entrée `tag` : rien à déployer ;
 - le dossier `envs/<env>/` n'existe pas dans le repo de config (pas d'environnement `staging`, par exemple) : un message l'explique ;
 - `image.yaml` contient déjà ce tag et ce digest.
 

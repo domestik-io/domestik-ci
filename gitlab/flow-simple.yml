@@ -3,16 +3,19 @@
 #
 #   push d'une branche (hors main)  branch-rules, lint, test, build de contrôle (sans push)
 #   MR -> main                      branch-rules, lint, test, build, push build-<pipeline>, scan
-#   MR de release domestik/release  branch-rules (la MR ne change que CHANGELOG.md)
+#   MR de release domestik/release  branch-rules, release-check (la MR ne change que CHANGELOG.md)
 #   merge de travail sur main       branch-rules, test, build, push dev-<sha>, scan, deploy-dev,
 #                                   changelog (ouvre ou met à jour la MR de release)
-#   merge de la MR de release       branch-rules, release-tag (version de CHANGELOG.md), promote
-#                                   (image dev du commit précédent), deploy-prod
+#   merge de la MR de release       branch-rules, release-version (version de CHANGELOG.md), promote
+#                                   (image dev de la base de la MR de release), release-tag,
+#                                   deploy-prod
 #   toujours                        domestik / status (dernier stage)
 #
-# Merge de release : message de commit qui contient « domestik/release » (merge commit) ou
-# « chore(release): » (squash, fast-forward). push et promote ne sont jamais dans le même
-# pipeline ; les deploy attendent test et scan. Noms de jobs stables (domestik:test…).
+# Merge de release : message de commit qui commence par « Merge branch 'domestik/release' »
+# (merge commit) ou « chore(release): » (squash, fast-forward), sensible à la casse ; sinon c'est
+# un merge de travail (changelog échoue s'il ne change que CHANGELOG.md d'une version non taguée).
+# push et promote ne sont jamais dans le même pipeline ; push attend test et lint, les deploy
+# attendent test et scan. Noms de jobs stables (domestik:test…).
 spec:
   description: "Pipeline Simple complet : branches, MR vers main, main, MR de release tenue par changelog, avec les composants du catalogue. Documentation : docs/components/flow-simple.md"
   inputs:
@@ -103,7 +106,7 @@ workflow:
   rules:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
       when: never
     - if: $INPUT_STACK == "go"
       variables:
@@ -145,7 +148,7 @@ workflow:
   rules:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
       when: never
     - exists: [Dockerfile]
       variables:
@@ -160,13 +163,17 @@ workflow:
 # MR : tag temporaire build-<pipeline> (scan Harbor, nettoyé par la rétention) ; merge de travail
 # sur main : dev-<sha court>, le candidat que promote publiera au merge de la MR de release.
 "domestik:push":
-  stage: build
+  stage: test
   image:
     name: "@@image CRANE@@"
     entrypoint: [""]
+  # Rien n'est publié dans le registre avant que test (et lint, s'il est dans le pipeline) passe.
   needs:
     - job: "domestik:build"
       artifacts: true
+    - job: "domestik:test"
+    - job: "domestik:lint"
+      optional: true
   variables:
     DOMESTIK_OUTPUT: push.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
@@ -176,7 +183,7 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       variables:
         INPUT_TAG: build-$CI_PIPELINE_ID
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
       variables:
         INPUT_TAG: dev-$CI_COMMIT_SHORT_SHA
   script:
@@ -197,9 +204,26 @@ workflow:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
   script:
     - "@@script scan@@"
+
+# MR de release : elle ne doit changer que CHANGELOG.md (sinon son merge publierait du code jamais
+# déployé en dev). Job d'un vrai stage : sans lui, GitLab ne crée pas de pipeline de MR (.pre et
+# .post seuls) et la MR n'aurait pas de check.
+"domestik:release-check":
+  stage: test
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: check
+    INPUT_BASE: $CI_MERGE_REQUEST_DIFF_BASE_SHA
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
+  script:
+    - "@@script changelog@@"
 
 "domestik:deploy-dev":
   stage: deploy
@@ -217,7 +241,7 @@ workflow:
     INPUT_REVISION: $CI_COMMIT_SHA
     GIT_DEPTH: "0"
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
   script:
     - "@@script deploy@@"
 
@@ -236,11 +260,14 @@ workflow:
     INPUT_TARGET: main
     GIT_DEPTH: "0"
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
   script:
     - "@@script changelog@@"
 
-"domestik:release-tag":
+# Release sur main, en trois temps : release-version calcule la version (DOMESTIK_VERSION) et
+# vérifie que le tag est libre, promote publie l'image, release-tag crée le tag vx.y.z ensuite
+# seulement (un promote en échec ne laisse pas de tag).
+"domestik:release-version":
   stage: build
   image:
     name: "@@image ALPINE@@"
@@ -248,25 +275,26 @@ workflow:
   variables:
     INPUT_MODE: simple
     INPUT_SHA: $CI_COMMIT_SHA
-    DOMESTIK_OUTPUT: release-tag.env
+    INPUT_CREATE: "false"
+    DOMESTIK_OUTPUT: release-version.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
   script:
     - "@@script release-tag@@"
   artifacts:
     reports:
-      dotenv: release-tag.env
+      dotenv: release-version.env
 
-# Candidat : dev-<sha court> du premier parent (dernier merge de travail, l'image validée en dev) ;
-# version : DOMESTIK_VERSION (release-tag).
+# Candidat : dev-<sha court> de la base de la branche domestik/release (HEAD^2^1 ; HEAD^1 après
+# squash) : l'image du merge de travail déployée en dev d'où la MR de release est partie.
 "domestik:promote":
   stage: deploy
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
   needs:
-    - job: "domestik:release-tag"
+    - job: "domestik:release-version"
       artifacts: true
   variables:
     INPUT_CANDIDATE_FROM: parent
@@ -274,12 +302,28 @@ workflow:
     DOMESTIK_OUTPUT: promote.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
   script:
     - "@@script promote@@"
   artifacts:
     reports:
       dotenv: promote.env
+
+"domestik:release-tag":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:promote"
+      artifacts: false
+  variables:
+    INPUT_MODE: simple
+    INPUT_SHA: $CI_COMMIT_SHA
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
+  script:
+    - "@@script release-tag@@"
 
 "domestik:deploy-prod":
   stage: deploy
@@ -288,6 +332,8 @@ workflow:
     entrypoint: [""]
   resource_group: domestik-deploy-prod
   needs:
+    - job: "domestik:release-version"
+      artifacts: true
     - job: "domestik:promote"
       artifacts: true
   variables:
@@ -296,7 +342,7 @@ workflow:
     GIT_DEPTH: "0"
     DOMESTIK_PROD_APPROVAL: $[[ inputs.prod_approval ]]
   rules:
-    - if: '$CI_COMMIT_BRANCH != "main" || $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+    - if: '$CI_COMMIT_BRANCH != "main" || $CI_COMMIT_MESSAGE !~ /^Merge branch ''domestik\/release'' |^chore\(release\): /'
       when: never
     - if: $DOMESTIK_PROD_APPROVAL == "manual"
       when: manual

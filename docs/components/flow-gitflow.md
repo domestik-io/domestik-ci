@@ -10,19 +10,22 @@ Le pipeline Gitflow complet du client, en un seul include : il assemble les comp
 | MR (vers `develop`, `main`…) | `domestik:branch-rules`, `domestik:lint`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan` | `build-<id du pipeline>` (temporaire) | — |
 | push `develop` | `domestik:branch-rules`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan`, `domestik:deploy-dev` | `dev-<sha court>` | dev |
 | push `release/x.y.z`, `hotfix/x.y.z` | `domestik:branch-rules`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan`, `domestik:deploy-staging`, `domestik:changelog` | `x.y.z-rc.<n>` | staging, si l'env existe |
-| merge sur `main` | `domestik:branch-rules`, `domestik:release-tag`, `domestik:promote`, `domestik:deploy-prod` | `x.y.z` (digest du dernier rc) | prod, auto ou manuel |
+| merge sur `main` | `domestik:branch-rules`, `domestik:release-version`, `domestik:promote`, `domestik:release-tag`, `domestik:deploy-prod` | `x.y.z` (digest du dernier rc de la branche fusionnée) | prod, auto ou manuel |
+| merge sur `main` de `domestik/ci-setup` ou `domestik/ci-flow` (opérateur) | les mêmes jobs, qui ne font rien : `domestik:release-version` publie `DOMESTIK_RELEASE=false` | — | — |
 | toujours | `domestik / status` (dernier stage) | | |
 
 Garanties :
 
 - `push` et `promote` ne sont **jamais** dans le même pipeline : le digest publié (`DOMESTIK_DIGEST`) est sans ambiguïté.
-- Les déploiements dev et staging attendent `domestik:test` et `domestik:scan` (`needs` explicites), la prod attend `domestik:promote`, qui échoue si le code de `main` diffère de celui du dernier rc (hors `CHANGELOG.md`).
+- `domestik:push` attend `domestik:test` (et `domestik:lint` dans une MR) : rien n'est publié dans Harbor avant les tests. Les déploiements dev et staging attendent `domestik:test` et `domestik:scan` (`needs` explicites), la prod attend `domestik:promote`, qui échoue si le code de `main` diffère de celui du rc (hors `CHANGELOG.md`).
+- Release en trois temps : `domestik:release-version` lit la version dans la branche fusionnée et vérifie que `vx.y.z` est libre, `domestik:promote` publie l'image, puis `domestik:release-tag` crée le tag : un `promote` en échec ne laisse pas de tag orphelin.
+- Un merge sur `main` qui n'est pas une release (branches de l'opérateur `domestik/ci-setup` et `domestik/ci-flow`, acceptées par `branch-rules` vers `main` seulement) ne tague, ne promeut et ne déploie rien (code 0, message dans le job). Si l'API ne peut pas dire quelle branche a été fusionnée, `domestik:release-version` échoue plutôt que de sauter une release.
 - Le job staging tourne toujours sur `release/*` et `hotfix/*` : sans dossier `envs/staging/` dans le repo de config, `deploy` ne fait rien. Ajouter un env staging plus tard ne demande aucun changement du fichier CI. Le rc est construit et poussé dans tous les cas.
-- `<n>` du rc : `CI_PIPELINE_IID` (GitLab), `github.run_number` (GitHub), croissant mais pas contigu par branche ; `promote` prend le plus grand `x.y.z-rc.<n>` du registre.
+- `<n>` du rc : `CI_PIPELINE_IID` (GitLab), `github.run_number` (GitHub), croissant mais pas contigu par branche ; `promote` prend le plus grand `x.y.z-rc.<n>` du registre **construit depuis la branche fusionnée** (son label de révision est un ancêtre de la tête de la branche, `HEAD^2`) : un rc du même numéro venu d'une autre branche est ignoré.
 - Un déploiement à la fois par environnement (`resource_group` `domestik-deploy-<env>` sur GitLab, `concurrency` sur GitHub) ; `deploy` refuse une révision plus ancienne que celle en place.
 - Pas de pipeline de tag (les tags `vx.y.z` sont créés par `release-tag`). Sur GitLab, une branche `feature/*` dont la MR est ouverte n'a que le pipeline de MR. La MR de retour vers `develop` après une release est ouverte par l'opérateur Domestik, pas par la CI.
 
-Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `domestik:build`…) : le client les surcharge par leur nom. Sur GitHub, les jobs du workflow réutilisable s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan, l'image reste sur le runner), `deploy-dev`, `deploy-staging`, `changelog`, `release` (release-tag et promote), `deploy-prod` ou `deploy-prod-manual`, `status`.
+Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `domestik:build`…) : le client les surcharge par leur nom. Sur GitHub, les jobs du workflow réutilisable s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan, l'image reste sur le runner ; après `test` et `lint`), `deploy-dev`, `deploy-staging`, `changelog`, `release` (étapes `release-version`, `promote`, `release-tag`), `deploy-prod` ou `deploy-prod-manual`, `status`. Le workflow appelle les actions du catalogue en `@v1` : le tag flottant de la version majeure, déplacé à chaque release du catalogue.
 
 ## Entrées
 
@@ -33,7 +36,7 @@ Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `dom
 
 ## Sorties
 
-Aucune : le pipeline produit les images dans Harbor, les commits de `envs/<env>/image.yaml` dans le repo de config, le tag `vx.y.z` et `CHANGELOG.md` sur la branche de release. Les sorties des jobs (`DOMESTIK_DIGEST`, `DOMESTIK_TAG`, `DOMESTIK_VERSION`) passent d'un job à l'autre.
+Aucune : le pipeline produit les images dans Harbor, les commits de `envs/<env>/image.yaml` dans le repo de config, le tag `vx.y.z` et `CHANGELOG.md` sur la branche de release. Les sorties des jobs (`DOMESTIK_DIGEST`, `DOMESTIK_TAG`, `DOMESTIK_VERSION`, `DOMESTIK_RELEASE`) passent d'un job à l'autre.
 
 ## Variables et secrets
 
@@ -47,9 +50,9 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
 | `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config |
-| `DOMESTIK_RELEASE_TOKEN` | oui | jeton qui pousse `CHANGELOG.md` sur la branche de release et crée le tag (GitLab : project access token, scopes `api` et `write_repository`). Sur GitHub, sans lui `github.token` sert, mais le commit du changelog ne déclenche alors aucun run : la PR de release perd son check. |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (scopes `api` et `write_repository` ; rôle Maintainer si les tags `v*` sont protégés) qui pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). |
 
-Sur GitHub, le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write` et `pull-requests: write` (changelog, tag).
+Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés (DOM-47).
 
 ## Exemple GitLab
 
@@ -75,6 +78,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  statuses: write
 jobs:
   # Le nom du job donne le check requis : « domestik / status ».
   domestik:
@@ -98,7 +102,7 @@ include:
     - npm run test:ci
 ```
 
-Garder les `needs` des jobs de déploiement si vous les redéfinissez (`domestik:test`, `domestik:scan`, `domestik:push` ; `domestik:promote` pour la prod). Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
+Garder les `needs` si vous redéfinissez un job : `domestik:push` attend `domestik:build`, `domestik:test` et `domestik:lint` (optionnel) ; les déploiements `domestik:test`, `domestik:scan`, `domestik:push` (dev, staging) ou `domestik:release-version` et `domestik:promote` (prod) ; `domestik:release-tag` attend `domestik:promote`. Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
 
 ## Compatibilité
 

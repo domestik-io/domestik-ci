@@ -9,6 +9,8 @@
 #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
 #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
 # Comportement :
+#   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
+#     pas d'entrée tag : rien à déployer, code 0 ;
 #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
 #   - image.yaml déjà à jour : aucun commit, code 0 ;
 #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
@@ -26,6 +28,10 @@
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
+if [ -z "${INPUT_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+  log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to deploy"
+  exit 0
+fi
 need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
 env_name="$(input env)"
 case "$env_name" in

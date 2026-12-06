@@ -2,8 +2,11 @@ name: domestik changelog
 description: "Tient CHANGELOG.md à jour depuis les Conventional Commits : sur la branche de release (gitflow) ou dans la PR de release domestik/release -> main (simple). Documentation : docs/components/changelog.md"
 inputs:
   mode:
-    description: "gitflow (CHANGELOG.md de la branche release/x.y.z ou hotfix/x.y.z) ou simple (version suivante et PR domestik/release)."
+    description: "gitflow (CHANGELOG.md de la branche release/x.y.z ou hotfix/x.y.z), simple (version suivante et PR domestik/release) ou check (la PR de release ne change que CHANGELOG.md)."
     required: true
+  base:
+    description: "check : commit de base ; vide pour HEAD^1 (premier parent du commit de merge de la PR, checkout avec fetch-depth: 2)."
+    default: ""
   target:
     description: Branche cible de la PR de release (simple).
     default: main
@@ -11,7 +14,7 @@ inputs:
     description: Configuration git-cliff du dépôt ; vide pour cliff.toml s'il existe, sinon celle du composant.
     default: ""
   token:
-    description: "Jeton qui pousse et ouvre la PR. github.token suffit, mais ses pushs ne déclenchent aucun workflow : passer secrets.DOMESTIK_RELEASE_TOKEN pour que la PR ait ses checks."
+    description: "Jeton qui pousse, ouvre la PR et pose le statut domestik / status (github.token : contents, pull-requests et statuses en écriture)."
     default: ${{ github.token }}
 outputs:
   version:
@@ -27,6 +30,7 @@ runs:
         INPUT_BRANCH: ${{ github.ref_name }}
         INPUT_TARGET: ${{ inputs.target }}
         INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_BASE: ${{ inputs.base }}
         INPUT_REPOSITORY: ${{ github.repository }}
         INPUT_SERVER_URL: ${{ github.server_url }}
         DOMESTIK_PLATFORM: github

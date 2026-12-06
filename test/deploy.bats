@@ -313,3 +313,10 @@ exec '$REAL_GIT' \"\$@\""
   contains "$stderr" "no deployed image"
   [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
 }
+
+@test "deploy does nothing when the pipeline has no release" {
+  INPUT_ENV=prod INPUT_TAG= INPUT_DIGEST= DOMESTIK_RELEASE=false run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "nothing to deploy"
+  [ "$(git -C "$BATS_TEST_TMPDIR/config.git" rev-list --count HEAD)" -eq 1 ]
+}

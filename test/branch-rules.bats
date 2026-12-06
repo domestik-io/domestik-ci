@@ -32,6 +32,20 @@ rules() {
   [ "$status" -eq 0 ]
 }
 
+@test "branch-rules accepts the operator branches into main in gitflow" {
+  rules gitflow domestik/ci-setup
+  [ "$status" -eq 0 ]
+  rules gitflow domestik/ci-setup main
+  [ "$status" -eq 0 ]
+  rules gitflow domestik/ci-flow main
+  [ "$status" -eq 0 ]
+  rules gitflow domestik/ci-flow develop
+  [ "$status" -eq 1 ]
+  rules gitflow domestik/other main
+  [ "$status" -eq 1 ]
+  contains "$stderr" "branch name domestik/other"
+}
+
 @test "branch-rules rejects other gitflow merge requests" {
   rules gitflow develop main
   [ "$status" -eq 1 ]

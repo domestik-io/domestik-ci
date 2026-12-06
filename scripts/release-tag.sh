@@ -1,19 +1,25 @@
 #!/bin/sh
 # shellcheck shell=sh
-# Composant release-tag : crée le tag Git vx.y.z du commit de release sur main.
+# Composant release-tag : version de la release du commit sur main, et tag Git vx.y.z.
 #
 # Entrées :
 #   mode        gitflow|simple, obligatoire
 #     gitflow   version = branche source de la MR/PR fusionnée (release/x.y.z ou hotfix/x.y.z),
 #               lue par l'API (GitLab : commits/:sha/merge_requests ; GitHub : commits/:sha/pulls),
 #               à défaut dans le message du commit de merge (« Merge branch 'release/1.4.0' … »,
-#               « Merge pull request #12 from owner/release/1.4.0 »)
+#               « Merge pull request #12 from owner/release/1.4.0 »). Aucune branche de release
+#               fusionnée (merge des branches d'opérateur domestik/ci-setup, domestik/ci-flow) :
+#               pas de release, code 0, sortie release=false sans version ; si l'API n'a pas pu être
+#               lue, échec (impossible de savoir)
 #     simple    version = première entrée « ## [x.y.z] » de CHANGELOG.md (écrite par changelog)
 #   sha         commit à taguer (GitLab $CI_COMMIT_SHA, GitHub github.sha), obligatoire
+#   create      true (défaut) : crée le tag ; false : calcule et contrôle seulement (job
+#               domestik:release-version des flows, avant promote ; le tag est créé après)
 #   repository  GitHub seulement : owner/repo (github.repository)
 # Tag déjà présent sur ce commit (pipeline relancé) : succès sans rien créer ; sur un autre
 # commit : échec (les versions sont immuables).
-# Sortie : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION).
+# Sorties : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION) ;
+# release (true ou false, GitLab : DOMESTIK_RELEASE ; promote et deploy ne font rien avec false).
 # Variables : DOMESTIK_RELEASE_TOKEN (secret : jeton qui crée le tag). GitLab : CI_API_V4_URL,
 # CI_PROJECT_ID.
 # Outils : git ; curl et jq (GitLab) ou gh (GitHub), installés avec apk s'ils manquent.
@@ -22,9 +28,14 @@
 
 mode="$(input mode)"
 sha="$(input sha)"
+create="$(input create true)"
 case "$mode" in
   gitflow | simple) ;;
   *) die "unknown mode: $mode (gitflow or simple)" ;;
+esac
+case "$create" in
+  true | false) ;;
+  *) die "invalid create: $create (true or false)" ;;
 esac
 case "$sha" in
   *[!0-9a-f]* | '') die "invalid sha: $sha" ;;
@@ -57,15 +68,19 @@ if [ "$mode" = simple ]; then
 else
   # Branche source de la MR/PR fusionnée, par l'API.
   branches=
+  api=ok
   if [ "$platform" = gitlab ]; then
     code="$(gitlab_api "$work" GET "repository/commits/$sha/merge_requests")"
     case "$code" in
       2??) branches="$(jq -r '.[] | select(.target_branch == "main" or .target_branch == null) | .source_branch // empty' "$work/body" 2>/dev/null || true)" ;;
-      *) log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message" ;;
+      *)
+        api=failed
+        log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message"
+        ;;
     esac
-  else
-    branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")" \
-      || log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
+  elif ! branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")"; then
+    api=failed
+    log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
   fi
   for b in $branches; do
     version="$(version_of_branch "$b")"
@@ -79,7 +94,12 @@ else
     version="$(printf '%s\n' "$msg" | grep -oE '(release|hotfix)/[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 | sed 's#^[a-z]*/##' || true)"
     if [ -n "$version" ]; then log "version read from the merge commit message"; fi
   fi
-  [ -n "$version" ] || die "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha (merge request and merge commit message): main only takes release and hotfix merges in gitflow"
+  if [ -z "$version" ]; then
+    [ "$api" = ok ] || die "no release/x.y.z or hotfix/x.y.z branch found for commit $sha, and its merge requests could not be read: cannot tell whether it is a release"
+    log "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha: no release in this pipeline (nothing to tag, promote or deploy)"
+    output release false
+    exit 0
+  fi
   (valid_version "$version") || die "invalid version in the merged branch name: $version"
 fi
 tag="v$version"
@@ -107,6 +127,8 @@ fi
 if [ -n "$existing" ]; then
   [ "$existing" = "$sha" ] || die "tag $tag already exists on another commit ($existing): versions are immutable"
   log "tag $tag already exists on $sha"
+elif [ "$create" = false ]; then
+  log "tag $tag is free: it is created once the image is promoted"
 else
   if [ "$platform" = gitlab ]; then
     jq -nc --arg t "$tag" --arg r "$sha" '{tag_name: $t, ref: $r}' >"$work/tag.json"
@@ -122,4 +144,5 @@ else
   log "tag $tag created on $sha"
 fi
 output version "$version"
+output release true
 printf '%s\n' "$version"

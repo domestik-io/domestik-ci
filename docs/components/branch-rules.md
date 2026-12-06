@@ -8,12 +8,12 @@ Règles du flow **Gitflow** :
 
 | Cas | Accepté |
 |---|---|
-| nom de branche | `main`, `develop`, `feature/<nom>`, `release/x.y.z`, `hotfix/x.y.z` |
-| MR vers `main` | depuis `release/x.y.z` ou `hotfix/x.y.z` seulement |
+| nom de branche | `main`, `develop`, `feature/<nom>`, `release/x.y.z`, `hotfix/x.y.z`, `domestik/ci-setup`, `domestik/ci-flow` |
+| MR vers `main` | depuis `release/x.y.z` ou `hotfix/x.y.z`, et depuis les branches de l'opérateur Domestik `domestik/ci-setup` (mise en place) et `domestik/ci-flow` (changement de flow) : leur merge n'est pas une release, rien n'est tagué ni déployé |
 | MR vers `develop` | depuis `feature/*`, `release/*`, `hotfix/*` ou `main` (retour après une release) |
 | MR vers `release/*` ou `hotfix/*` | depuis `feature/*` (correctifs de stabilisation) |
 
-Toute autre branche ou MR fait échouer le job, avec la règle en clair (par exemple `merge request feature/login -> main refused: only release/x.y.z and hotfix/x.y.z branches merge into main`). Le flow **Simple** n'impose aucun nom : le job réussit toujours.
+Toute autre branche ou MR fait échouer le job, avec la règle en clair (par exemple `merge request feature/login -> main refused: only release/x.y.z and hotfix/x.y.z branches (and the operator branches domestik/ci-setup, domestik/ci-flow) merge into main`). Le flow **Simple** n'impose aucun nom : le job réussit toujours.
 
 `domestik / status` est le **seul check requis** déclaré dans les protections de branches, avec le même nom sur toutes les plateformes. Sur GitLab, il est au stage `.post` : il ne s'exécute que si tous les jobs précédents ont réussi, et le pipeline échoue sinon. Sur GitHub, les workflows de flow ont un job `status` (`if: always()`, `needs` sur tous les jobs) qui échoue si l'un d'eux a échoué ou a été annulé ; appelé depuis le job `domestik` du fichier du client, son check s'appelle `domestik / status`.
 

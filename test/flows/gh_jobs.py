@@ -7,8 +7,11 @@ WORKFLOW.json : le workflow converti en JSON (yq -o=json). CONTEXTE.json : {"git
 "inputs": {...}}, les valeurs lues par les conditions. Évalue les `if:` des jobs et des étapes
 comme GitHub Actions, pour le sous-ensemble d'expressions utilisé par les flows : chemins de
 contexte, chaînes, == et != (insensibles à la casse), &&, ||, !, parenthèses, startsWith(),
-contains(), success(), always(), failure(), cancelled(). Un job dont un `needs` est sauté est
-sauté, sauf si sa condition appelle une fonction de statut (always()…), comme sur GitHub.
+contains(), format(), success(), always(), failure(), cancelled(). Un job dont un `needs` est
+sauté est sauté, sauf si sa condition appelle une fonction de statut (always()…), comme sur GitHub.
+Contexte needs : needs.<job>.result (success si le job est actif, skipped sinon) et
+needs.<job>.outputs, lus dans CONTEXTE.json sous "job_outputs" ; steps.<id>.outputs est lu sous
+"steps" (sorties de scripts que ce simulateur ne lance pas).
 
 Sortie, une ligne par job actif, dans l'ordre du fichier :
     job [environment X] [needs a,b] : étape, étape
@@ -127,6 +130,11 @@ class Parser:
             return str(args[0] or "").lower().startswith(str(args[1] or "").lower())
         if name == "contains":
             return str(args[1] or "").lower() in str(args[0] or "").lower()
+        if name == "format":
+            out = str(args[0])
+            for k, a in enumerate(args[1:]):
+                out = out.replace("{%d}" % k, str(a))
+            return out
         raise SyntaxError(f"unsupported function {name}()")
 
 
@@ -167,6 +175,13 @@ def main():
         if isinstance(needs, str):
             needs = [needs]
         ok = all(active.get(n, False) for n in needs)
+        ctx["needs"] = {
+            n: {
+                "result": "success" if active.get(n, False) else "skipped",
+                "outputs": ctx.get("job_outputs", {}).get(n, {}),
+            }
+            for n in needs
+        }
         try:
             on = evaluate(job.get("if"), ctx, ok)
         except SyntaxError as e:

@@ -20,7 +20,7 @@ setup() {
   INPUT_MODE=gitflow run_script release-tag
   [ "$status" -eq 0 ]
   [ "$output" = 1.4.0 ]
-  [ "$(cat out)" = version=1.4.0 ]
+  [ "$(cat out)" = "$(printf 'version=1.4.0\nrelease=true')" ]
   called "^curl GET https://gitlab.example.com/api/v4/projects/42/repository/tags/v1.4.0$"
   called '^curl POST https://gitlab.example.com/api/v4/projects/42/repository/tags$'
   called "^data .*\"tag_name\":\"v1.4.0\".*\"ref\":\"$SHA\""
@@ -47,13 +47,42 @@ chore: release"
   [ "$output" = 2.0.0 ]
 }
 
-@test "release-tag fails clearly without a release or hotfix branch" {
+@test "release-tag does nothing on a main merge that is not a release" {
   api_response GET "/api/v4/projects/42/repository/commits/$SHA/merge_requests" 200 \
-    '[{"iid":3,"state":"merged","source_branch":"feature/x","target_branch":"main"}]'
+    '[{"iid":3,"state":"merged","source_branch":"domestik/ci-setup","target_branch":"main"}]'
+  INPUT_MODE=gitflow run_script release-tag
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  contains "$stderr" "no release in this pipeline"
+  [ "$(cat out)" = release=false ]
+  not_called '^curl POST'
+  not_called 'repository/tags'
+}
+
+@test "release-tag fails when it cannot tell whether the merge is a release" {
+  api_response GET "/api/v4/projects/42/repository/commits/$SHA/merge_requests" 500 '{"message":"boom"}'
   INPUT_MODE=gitflow run_script release-tag
   [ "$status" -eq 1 ]
-  contains "$stderr" "no release/x.y.z or hotfix/x.y.z branch"
+  contains "$stderr" "could not be read"
   not_called '^curl POST'
+}
+
+@test "release-tag with create false checks the tag without creating it" {
+  printf '## [1.5.0] - 2026-12-06\n' >CHANGELOG.md
+  INPUT_MODE=simple INPUT_CREATE=false run_script release-tag
+  [ "$status" -eq 0 ]
+  [ "$output" = 1.5.0 ]
+  [ "$(cat out)" = "$(printf 'version=1.5.0\nrelease=true')" ]
+  called "^curl GET https://gitlab.example.com/api/v4/projects/42/repository/tags/v1.5.0$"
+  not_called '^curl POST'
+}
+
+@test "release-tag with create false still refuses a tag on another commit" {
+  printf '## [1.5.0] - 2026-12-06\n' >CHANGELOG.md
+  api_response GET /api/v4/projects/42/repository/tags/v1.5.0 200 '{"name":"v1.5.0","commit":{"id":"0123456789abcdef0123456789abcdef01234567"}}'
+  INPUT_MODE=simple INPUT_CREATE=false run_script release-tag
+  [ "$status" -eq 1 ]
+  contains "$stderr" "already exists on another commit"
 }
 
 @test "release-tag reads version from changelog" {

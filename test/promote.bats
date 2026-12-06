@@ -172,3 +172,73 @@ rc() {
   [ "$status" -eq 0 ]
   [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0")" = "$RC_DIGEST" ]
 }
+
+# label N COMMIT : image candidate 1.0.0-rc.N construite depuis COMMIT.
+label() {
+  crane mutate --label "org.opencontainers.image.revision=$2" --label "n=$1" \
+    -t "$DOMESTIK_IMAGE:1.0.0-rc.$1" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
+}
+
+@test "promote skips rc images not built from the merged release branch" {
+  main=$(git rev-parse --abbrev-ref HEAD)
+  # rc.1 : branche release/1.0.0 (CANDIDATE) ; rc.2 : même numéro, construit depuis une autre
+  # branche qui n'est pas fusionnée.
+  git checkout -q -b other && echo 'other' >src/other.js && git add src && git commit -qm 'feat: other'
+  label 2 "$(git rev-parse HEAD)"
+  git checkout -q "$main" && git checkout -q -b release/1.0.0
+  label 1 "$CANDIDATE"
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.1")
+  git checkout -q "$main" && git commit -q --allow-empty -m 'chore: main before the release'
+  git merge -q --no-ff -m "Merge branch 'release/1.0.0' into 'main'" release/1.0.0
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  contains "$stderr" "skipping 1.0.0-rc.2"
+  contains "$stderr" "candidate: 1.0.0-rc.1"
+}
+
+@test "promote fails when no rc comes from the merged release branch" {
+  git checkout -q -b other && echo 'other' >src/other.js && git add src && git commit -qm 'feat: other'
+  label 1 "$(git rev-parse HEAD)"
+  git checkout -q HEAD^ && git commit -q --allow-empty -m 'chore: release head'
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "no 1.0.0-rc.<n> image built from the merged release branch"
+}
+
+@test "promote takes the dev image the release merge request started from" {
+  main=$(git rev-parse --abbrev-ref HEAD)
+  short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
+  git checkout -q -b domestik/release && echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  git checkout -q "$main" && git merge -q --no-ff -m "Merge branch 'domestik/release' into 'main'" domestik/release
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$RC_DIGEST" ]
+  contains "$stderr" "candidate: dev-$short"
+}
+
+@test "promote refuses a release merge request older than main" {
+  main=$(git rev-parse --abbrev-ref HEAD)
+  git checkout -q -b domestik/release && echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  # main avance (merge de travail, image dev construite et labellisée) avant le merge de la MR de
+  # release : son image n'est pas celle que le changelog décrit.
+  git checkout -q "$main" && echo 'v2' >src/app.js && git commit -qam 'feat: newer work'
+  newer=$(git rev-parse HEAD)
+  crane mutate --label "org.opencontainers.image.revision=$newer" -t "$DOMESTIK_IMAGE:dev-$(printf '%s' "$newer" | cut -c1-8)" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$(printf '%s' "$CANDIDATE" | cut -c1-8)" >/dev/null 2>&1
+  git merge -q --no-ff -m "Merge branch 'domestik/release' into 'main'" domestik/release
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "candidate: dev-$(printf '%s' "$CANDIDATE" | cut -c1-8)"
+  contains "$stderr" "code differs from the validated image"
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}
+
+@test "promote does nothing when the pipeline has no release" {
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc INPUT_RELEASE_TAG= DOMESTIK_RELEASE=false run_script promote
+  [ "$status" -eq 0 ]
+  contains "$stderr" "nothing to promote"
+  [ -z "$output" ]
+}

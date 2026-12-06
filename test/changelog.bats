@@ -198,6 +198,9 @@ case "$*" in "pr list"*) echo "" ;; esac'
   called '^gh pr list --repo acme/shop --head domestik/release --base main --state open'
   called '^gh pr create --repo acme/shop --head domestik/release --base main --title chore\(release\): 0.1.0'
   called '^gh token set$'
+  # Push fait avec github.token : aucun workflow ; le statut requis est posé sur le commit poussé.
+  head="$(git --git-dir="$ORIGIN" rev-parse domestik/release)"
+  called "^gh api -X POST repos/acme/shop/statuses/$head -f state=success -f context=domestik / status "
   not_called '^curl'
   excludes "$(cat "$CALLS")" s3cr3t
 }
@@ -211,4 +214,76 @@ case "$*" in "pr list"*) echo "" ;; esac'
   [ "$status" -eq 0 ]
   called '^gh pr edit 12 --repo acme/shop --title chore\(release\): 0.1.0'
   not_called '^gh pr create'
+}
+
+@test "changelog gitflow on GitHub sets the required status on the changelog commit" {
+  unset GITLAB_CI
+  export DOMESTIK_PLATFORM=github INPUT_REPOSITORY=acme/shop
+  stub gh
+  git tag v1.3.0
+  git checkout -q -b release/1.4.0
+  commit 'feat: on the release'
+  git push -q origin HEAD:refs/heads/release/1.4.0
+  INPUT_MODE=gitflow INPUT_BRANCH=release/1.4.0 run_script changelog
+  [ "$status" -eq 0 ]
+  head="$(git --git-dir="$ORIGIN" rev-parse release/1.4.0)"
+  called "^gh api -X POST repos/acme/shop/statuses/$head -f state=success -f context=domestik / status "
+}
+
+@test "changelog sets no status on GitLab" {
+  commit 'feat: first feature'
+  run_script changelog
+  [ "$status" -eq 0 ]
+  not_called 'statuses'
+}
+
+@test "changelog fails loudly on an unrecognized release merge" {
+  # La MR de release 1.1.0 a été fusionnée avec un message que le flow ne reconnaît pas : le
+  # pipeline l'a traitée comme un merge de travail.
+  git tag v1.0.0
+  commit 'feat: new feature'
+  printf '# Changelog\n\n## [1.1.0] - 2026-12-06\n\n### Features\n\n- new feature\n' >CHANGELOG.md
+  git add CHANGELOG.md && git commit -qm 'Release 1.1.0 (edited merge message)'
+  run_script changelog
+  [ "$status" -eq 1 ]
+  contains "$stderr" "tag v1.1.0 does not exist"
+  contains "$stderr" "did not recognize"
+  not_called '^curl'
+  run git --git-dir="$ORIGIN" rev-parse -q --verify domestik/release
+  [ "$status" -ne 0 ]
+}
+
+@test "changelog accepts a changelog-only commit of a tagged release" {
+  printf '# Changelog\n\n## [1.0.0] - 2026-12-06\n' >CHANGELOG.md
+  git add CHANGELOG.md && git commit -qm 'docs: changelog typo'
+  git tag v1.0.0
+  commit 'fix: after the release'
+  printf '# Changelog\n\n## [1.0.0] - 2026-12-06\n\nfixed typo\n' >CHANGELOG.md
+  git add CHANGELOG.md && git commit -qm 'docs: changelog wording'
+  run_script changelog
+  [ "$status" -eq 0 ]
+  [ "$output" = 1.0.1 ]
+}
+
+@test "changelog check accepts a release branch that only changes CHANGELOG.md" {
+  base="$(git rev-parse HEAD)"
+  printf '# Changelog\n' >CHANGELOG.md
+  git add CHANGELOG.md && git commit -qm 'chore(release): 0.1.0'
+  unset DOMESTIK_RELEASE_TOKEN
+  INPUT_MODE=check INPUT_BASE="$base" run_script changelog
+  [ "$status" -eq 0 ]
+  contains "$stderr" "only changes CHANGELOG.md"
+  # Défaut : HEAD^1 (premier parent du commit de merge testé par GitHub).
+  INPUT_MODE=check run_script changelog
+  [ "$status" -eq 0 ]
+}
+
+@test "changelog check rejects a release branch that changes code" {
+  base="$(git rev-parse HEAD)"
+  printf '# Changelog\n' >CHANGELOG.md && echo 'v2' >app.txt
+  git add -A && git commit -qm 'chore(release): 0.1.0'
+  INPUT_MODE=check INPUT_BASE="$base" run_script changelog
+  [ "$status" -eq 1 ]
+  contains "$stderr" "app.txt"
+  contains "$stderr" "may only change CHANGELOG.md"
 }

@@ -6,11 +6,13 @@
 #   push develop              branch-rules, test, build, push dev-<sha>, scan, deploy-dev
 #   push release/*, hotfix/*  branch-rules, test, build, push x.y.z-rc.<iid>, scan, deploy-staging,
 #                             changelog (CHANGELOG.md de la branche)
-#   push main (merge)         branch-rules, release-tag, promote (dernier rc), deploy-prod
+#   push main (merge)         branch-rules, release-version, promote (dernier rc de la branche
+#                             fusionnée), release-tag, deploy-prod ; hors release (domestik/ci-*) :
+#                             ces jobs ne font rien
 #   toujours                  domestik / status (dernier stage)
 #
-# push et promote ne sont jamais dans le même pipeline (un seul DOMESTIK_DIGEST). Les deploy
-# attendent test et scan (needs explicites). Les jobs gardent les noms des composants unitaires
+# push et promote ne sont jamais dans le même pipeline (un seul DOMESTIK_DIGEST). push attend test
+# (et lint), les deploy attendent test et scan (needs explicites). Les jobs gardent les noms des composants unitaires
 # (domestik:test…) : le client les surcharge par leur nom.
 spec:
   description: "Pipeline Gitflow complet : feature/*, develop, release/*, hotfix/*, main, avec les composants du catalogue. Documentation : docs/components/flow-gitflow.md"
@@ -152,13 +154,17 @@ workflow:
 # MR : tag temporaire build-<pipeline> (scan Harbor, nettoyé par la rétention) ; develop :
 # dev-<sha court> ; release/hotfix : x.y.z-rc.<n>, n = numéro du pipeline dans le projet.
 "domestik:push":
-  stage: build
+  stage: test
   image:
     name: "@@image CRANE@@"
     entrypoint: [""]
+  # Rien n'est publié dans le registre avant que test (et lint, s'il est dans le pipeline) passe.
   needs:
     - job: "domestik:build"
       artifacts: true
+    - job: "domestik:test"
+    - job: "domestik:lint"
+      optional: true
   variables:
     DOMESTIK_OUTPUT: push.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
@@ -252,7 +258,12 @@ workflow:
   script:
     - "@@script changelog@@"
 
-"domestik:release-tag":
+# Release sur main, en trois temps : release-version calcule la version (DOMESTIK_VERSION) et
+# vérifie que le tag est libre, promote publie l'image, release-tag crée le tag vx.y.z ensuite
+# seulement (un promote en échec ne laisse pas de tag).
+# Un merge sur main qui n'est pas une release (branches de l'opérateur domestik/ci-setup,
+# domestik/ci-flow) : DOMESTIK_RELEASE=false, promote, release-tag et deploy-prod ne font rien.
+"domestik:release-version":
   stage: build
   image:
     name: "@@image ALPINE@@"
@@ -260,7 +271,8 @@ workflow:
   variables:
     INPUT_MODE: gitflow
     INPUT_SHA: $CI_COMMIT_SHA
-    DOMESTIK_OUTPUT: release-tag.env
+    INPUT_CREATE: "false"
+    DOMESTIK_OUTPUT: release-version.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
@@ -268,16 +280,16 @@ workflow:
     - "@@script release-tag@@"
   artifacts:
     reports:
-      dotenv: release-tag.env
+      dotenv: release-version.env
 
-# Candidat : le plus grand x.y.z-rc.<n> du registre ; version : DOMESTIK_VERSION (release-tag).
+# Candidat : le plus grand x.y.z-rc.<n> construit depuis la branche de release fusionnée (HEAD^2).
 "domestik:promote":
   stage: deploy
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
   needs:
-    - job: "domestik:release-tag"
+    - job: "domestik:release-version"
       artifacts: true
   variables:
     INPUT_CANDIDATE_FROM: rc
@@ -292,6 +304,22 @@ workflow:
     reports:
       dotenv: promote.env
 
+"domestik:release-tag":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:promote"
+      artifacts: false
+  variables:
+    INPUT_MODE: gitflow
+    INPUT_SHA: $CI_COMMIT_SHA
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - "@@script release-tag@@"
+
 "domestik:deploy-prod":
   stage: deploy
   image:
@@ -299,6 +327,8 @@ workflow:
     entrypoint: [""]
   resource_group: domestik-deploy-prod
   needs:
+    - job: "domestik:release-version"
+      artifacts: true
     - job: "domestik:promote"
       artifacts: true
   variables:

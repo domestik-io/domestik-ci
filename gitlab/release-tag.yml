@@ -1,6 +1,6 @@
 # Source du composant release-tag (voir tools/gentemplates) : tag vx.y.z du merge de release.
 spec:
-  description: "Crée le tag Git vx.y.z du merge de release sur main ; version lue dans la branche fusionnée (gitflow) ou dans CHANGELOG.md (simple). Documentation : docs/components/release-tag.md"
+  description: "Version de la release du merge sur main (branche fusionnée en gitflow, CHANGELOG.md en simple) et tag Git vx.y.z. Documentation : docs/components/release-tag.md"
   inputs:
     stage:
       default: build
@@ -8,6 +8,10 @@ spec:
     mode:
       options: [gitflow, simple]
       description: "gitflow : version = branche release/x.y.z ou hotfix/x.y.z fusionnée ; simple : première entrée ## [x.y.z] de CHANGELOG.md."
+    create:
+      default: "true"
+      options: ["true", "false"]
+      description: "true : crée le tag ; false : calcule la version et vérifie que le tag est libre (avant promote)."
 ---
 "domestik:release-tag":
   stage: $[[ inputs.stage ]]
@@ -17,6 +21,7 @@ spec:
   variables:
     INPUT_MODE: $[[ inputs.mode ]]
     INPUT_SHA: $CI_COMMIT_SHA
+    INPUT_CREATE: "$[[ inputs.create ]]"
     DOMESTIK_OUTPUT: release-tag.env
     DOMESTIK_OUTPUT_FORMAT: dotenv
   script:

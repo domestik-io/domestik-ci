@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
 # Pipelines des composants de flow (templates/flow-*.yml, .github/workflows/{gitflow,simple}.yml) :
 # jobs actifs par événement comparés aux golden de test/flows/ (make golden les réécrit), puis
-# invariants du tableau 7.1 et des rulings R8/R9/R17 : push et promote jamais dans le même
-# pipeline, deploy après test et scan, un déploiement à la fois par environnement.
+# invariants du tableau 7.1 et des rulings R8/R9/R17/R20-R25 : push et promote jamais dans le même
+# pipeline, push après test, deploy après test et scan, tag après promote, un déploiement à la fois
+# par environnement, un job hors .pre/.post dans chaque pipeline GitLab, détection ancrée des
+# merges de release (Simple).
 
 load helpers/common
 
@@ -72,7 +74,7 @@ blocks() {
           ;;
       esac
     done <"$BATS_TEST_TMPDIR/blocks"
-    grep -q 'release : release-tag, promote' "$f"
+    grep -q 'release : release-version, promote, release-tag' "$f"
   done
 }
 
@@ -87,13 +89,71 @@ blocks() {
       contains "$l" "domestik:push"
     done <"$BATS_TEST_TMPDIR/deploys"
     grep '^domestik:deploy-prod ' "$f" >"$BATS_TEST_TMPDIR/deploys"
-    while IFS= read -r l; do contains "$l" "needs [domestik:promote]"; done <"$BATS_TEST_TMPDIR/deploys"
+    [ -s "$BATS_TEST_TMPDIR/deploys" ]
+    while IFS= read -r l; do contains "$l" "domestik:promote]"; done <"$BATS_TEST_TMPDIR/deploys"
   done
   for f in "$BATS_FILE_TMPDIR"/github-*.txt; do
     # Le scan est une étape du job build : deploy attend test et build.
     grep -E '^deploy-(dev|staging)' "$f" >"$BATS_TEST_TMPDIR/deploys"
     while IFS= read -r l; do contains "$l" "[needs test,build]"; done <"$BATS_TEST_TMPDIR/deploys"
-    grep -q 'build : build, tag, push, scan' "$f"
+    grep -q '^build \[needs lint,test\] : build, tag, push, scan' "$f"
+  done
+}
+
+@test "flows publish images only after test, and tag releases only after promote" {
+  need_render
+  for f in "$BATS_FILE_TMPDIR"/gitlab-*.txt; do
+    grep '^domestik:push ' "$f" >"$BATS_TEST_TMPDIR/push"
+    [ -s "$BATS_TEST_TMPDIR/push" ]
+    while IFS= read -r l; do contains "$l" "domestik:test"; contains "$l" "domestik:lint"; done <"$BATS_TEST_TMPDIR/push"
+    grep '^domestik:release-tag ' "$f" >"$BATS_TEST_TMPDIR/tag"
+    [ -s "$BATS_TEST_TMPDIR/tag" ]
+    while IFS= read -r l; do contains "$l" "needs [domestik:promote]"; done <"$BATS_TEST_TMPDIR/tag"
+    grep '^domestik:promote ' "$f" >"$BATS_TEST_TMPDIR/promote"
+    while IFS= read -r l; do contains "$l" "needs [domestik:release-version]"; done <"$BATS_TEST_TMPDIR/promote"
+  done
+  for f in "$BATS_FILE_TMPDIR"/github-*.txt; do
+    grep '^build ' "$f" >"$BATS_TEST_TMPDIR/build"
+    [ -s "$BATS_TEST_TMPDIR/build" ]
+    while IFS= read -r l; do contains "$l" "[needs lint,test]"; done <"$BATS_TEST_TMPDIR/build"
+  done
+  # GitHub : build attend que test réussisse et que lint réussisse ou soit sauté.
+  for w in "$ROOT"/.github/workflows/gitflow.yml "$ROOT"/.github/workflows/simple.yml; do
+    contains "$(yq '.jobs.build.if' "$w")" "needs.test.result == 'success'"
+    contains "$(yq '.jobs.build.if' "$w")" "needs.lint.result == 'skipped'"
+  done
+}
+
+@test "flows give every GitLab pipeline a job outside .pre and .post" {
+  need_render
+  # GitLab ne crée pas de pipeline qui n'a que des jobs .pre/.post : la MR n'aurait aucun check.
+  for f in "$BATS_FILE_TMPDIR"/gitlab-*.txt; do
+    blocks "$f" >"$BATS_TEST_TMPDIR/blocks"
+    while IFS= read -r b; do
+      printf '%s\n' "$b" | tr '|' '\n' | grep -vE '^ *== |\((\.pre|\.post), ' | grep -q . \
+        || { printf 'pipeline sans job hors .pre/.post : %s\n' "$b" >&2; return 1; }
+    done <"$BATS_TEST_TMPDIR/blocks"
+  done
+  grep -A3 '^== merge request domestik/release' "$BATS_FILE_TMPDIR/gitlab-simple.txt" | grep -q '^domestik:release-check (test, '
+  grep -A3 '^== pull request domestik/release' "$BATS_FILE_TMPDIR/github-simple.txt" | grep -q '^release-check : changelog'
+}
+
+@test "flows recognize only anchored release merges in simple" {
+  need_render
+  for p in gitlab github; do
+    blocks "$BATS_FILE_TMPDIR/$p-simple.txt" >"$BATS_TEST_TMPDIR/blocks"
+    for e in "mentioning domestik/release" "with chore(release): inside"; do
+      b="$(grep -F "$e" "$BATS_TEST_TMPDIR/blocks")"
+      [ -n "$b" ]
+      contains "$b" "changelog"
+      excludes "$b" "promote"
+      excludes "$b" "release-version"
+    done
+    for e in "== merge domestik/release on main |" "== squash domestik/release on main |"; do
+      b="$(grep -F "$e" "$BATS_TEST_TMPDIR/blocks")"
+      contains "$b" "promote"
+      excludes "$b" "changelog"
+    done
   done
 }
 
@@ -131,9 +191,13 @@ blocks() {
 @test "flow jobs run the same scripts as the unit components" {
   for f in gitflow simple; do
     t="$ROOT/templates/flow-$f.yml"
-    for c in branch-rules lint test build push scan changelog release-tag promote deploy; do
+    for c in branch-rules lint test build push scan changelog release-tag release-version release-check promote deploy; do
       job="domestik:$c"
-      [ "$c" != deploy ] || job="domestik:deploy-dev"
+      case "$c" in
+        deploy) job="domestik:deploy-dev" ;;
+        release-version) c=release-tag ;;
+        release-check) [ "$f" = simple ] || continue; c=changelog ;;
+      esac
       yq "select(documentIndex == 1) | .[\"$job\"].script[-1]" "$t" >"$BATS_TEST_TMPDIR/flow.sh"
       yq "select(documentIndex == 1) | .[\"domestik:$c\"].script[0]" "$ROOT/templates/$c.yml" >"$BATS_TEST_TMPDIR/unit.sh"
       cmp -s "$BATS_TEST_TMPDIR/flow.sh" "$BATS_TEST_TMPDIR/unit.sh" || { echo "$f $job" >&2; return 1; }
@@ -148,5 +212,20 @@ blocks() {
     [ "$(yq '.jobs.status.if' "$w")" = 'always()' ]
     # status attend tous les autres jobs.
     [ "$(yq '.jobs | keys | .[] | select(. != "status")' "$w" | sort)" = "$(yq '.jobs.status.needs[]' "$w" | sort)" ]
+  done
+}
+
+@test "github flows use github.token for the release jobs and may set commit statuses" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    # Pas de nouveau secret : DOMESTIK_RELEASE_TOKEN reste propre à GitLab.
+    excludes "$(cat "$w")" DOMESTIK_RELEASE_TOKEN
+    [ "$(yq '.jobs.changelog.permissions.statuses' "$w")" = write ]
+    [ "$(yq '.jobs.changelog.steps[-1].with.token // ""' "$w")" = "" ]
+    # Sans release (release=false), ni promote, ni tag, ni deploy-prod.
+    [ "$(yq '.jobs.release.steps[] | select(.id == "promote") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
+    [ "$(yq '.jobs.release.steps[] | select(.id == "release-tag") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
+    contains "$(yq '.jobs.deploy-prod.if' "$w")" "needs.release.outputs.release == 'true'"
+    contains "$(yq '.jobs.deploy-prod-manual.if' "$w")" "needs.release.outputs.release == 'true'"
   done
 }

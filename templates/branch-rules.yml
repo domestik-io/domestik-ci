@@ -32,8 +32,10 @@ spec:
       #   branch  branche poussée, ou branche source de la MR, obligatoire
       #   target  branche cible de la MR ; vide pour un push
       # Gitflow :
-      #   noms       main, develop, feature/<nom>, release/x.y.z, hotfix/x.y.z
-      #   cibles     main     <- release/x.y.z, hotfix/x.y.z
+      #   noms       main, develop, feature/<nom>, release/x.y.z, hotfix/x.y.z ; domestik/ci-setup et
+      #              domestik/ci-flow (branches de l'opérateur : mise en place et changement du fichier CI)
+      #   cibles     main     <- release/x.y.z, hotfix/x.y.z, domestik/ci-setup, domestik/ci-flow (ces
+      #                          deux merges ne sont pas des releases : rien n'est tagué ni déployé)
       #              develop  <- feature/*, release/*, hotfix/*, main (retour après une release)
       #              release/x.y.z, hotfix/x.y.z <- feature/* (correctifs de stabilisation)
       # Simple : toute branche, toute MR (le flow n'impose pas de noms).
@@ -308,6 +310,7 @@ spec:
       kind() {
         case "$1" in
           main | develop) echo "$1" ;;
+          domestik/ci-setup | domestik/ci-flow) echo operator ;;
           feature/?*) echo feature ;;
           release/* | hotfix/*)
             if (valid_version "${1#*/}") 2>/dev/null; then echo "${1%%/*}"; fi
@@ -326,8 +329,8 @@ spec:
 
       dst="$(kind "$target")"
       case "$dst:$src" in
-        main:release | main:hotfix) ;;
-        main:*) die "merge request $branch -> $target refused: only release/x.y.z and hotfix/x.y.z branches merge into main" ;;
+        main:release | main:hotfix | main:operator) ;;
+        main:*) die "merge request $branch -> $target refused: only release/x.y.z and hotfix/x.y.z branches (and the operator branches domestik/ci-setup, domestik/ci-flow) merge into main" ;;
         develop:feature | develop:release | develop:hotfix | develop:main) ;;
         develop:*) die "merge request $branch -> $target refused: develop takes feature/*, release/*, hotfix/* and main" ;;
         release:feature | hotfix:feature) ;;

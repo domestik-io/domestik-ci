@@ -2,31 +2,37 @@
 branch-rules : branch-rules
 lint : lint
 test : test
-build : build
+build [needs lint,test] : build
 status [always]
 == pull request feature/x -> develop
 branch-rules : branch-rules
 lint : lint
 test : test
-build : build, tag, push, scan
+build [needs lint,test] : build, tag, push, scan
+status [always]
+== pull request feature/x -> release/1.0.0
+branch-rules : branch-rules
+lint : lint
+test : test
+build [needs lint,test] : build, tag, push, scan
 status [always]
 == push develop
 branch-rules : branch-rules
 test : test
-build : build, tag, push, scan
+build [needs lint,test] : build, tag, push, scan
 deploy-dev [needs test,build] : deploy
 status [always]
 == push release/1.0.0
 branch-rules : branch-rules
 test : test
-build : build, tag, push, scan
+build [needs lint,test] : build, tag, push, scan
 deploy-staging [needs test,build] : deploy
 changelog [needs test] : changelog
 status [always]
 == push hotfix/1.0.1
 branch-rules : branch-rules
 test : test
-build : build, tag, push, scan
+build [needs lint,test] : build, tag, push, scan
 deploy-staging [needs test,build] : deploy
 changelog [needs test] : changelog
 status [always]
@@ -34,15 +40,25 @@ status [always]
 branch-rules : branch-rules
 lint : lint
 test : test
-build : build, tag, push, scan
+build [needs lint,test] : build, tag, push, scan
 status [always]
 == merge release/1.0.0 on main
 branch-rules : branch-rules
-release : release-tag, promote
+release : release-version, promote, release-tag
 deploy-prod [needs release] : deploy
 status [always]
 == merge release/1.0.0 on main, prod_approval manual
 branch-rules : branch-rules
-release : release-tag, promote
+release : release-version, promote, release-tag
 deploy-prod-manual [environment production] [needs release] : deploy
+status [always]
+== pull request main -> develop
+branch-rules : branch-rules
+lint : lint
+test : test
+build [needs lint,test] : build, tag, push, scan
+status [always]
+== merge domestik/ci-setup on main (not a release)
+branch-rules : branch-rules
+release : release-version
 status [always]

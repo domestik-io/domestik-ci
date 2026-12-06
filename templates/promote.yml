@@ -43,12 +43,18 @@ spec:
       #                     candidate_from
       #   candidate_from    calcul du candidat, au lieu de candidate_tag (flows) :
       #                       rc      le plus grand <release_tag>-rc.<n> du registre (tri numérique sur n,
-      #                               crane ls) : le dernier rc de la branche release/hotfix (Gitflow)
-      #                       parent  dev-<8 premiers caractères du premier parent de HEAD> : l'image du
-      #                               dernier merge de travail sur main, avant le merge de la MR de
-      #                               release qui ne change que CHANGELOG.md (Simple)
+      #                               crane ls) construit depuis la branche de release fusionnée : son
+      #                               label de révision est un ancêtre de la tête de cette branche (HEAD^2,
+      #                               second parent du merge ; HEAD sans merge commit). Les rc d'une autre
+      #                               branche du même numéro sont ignorés (Gitflow)
+      #                       parent  dev-<8 premiers caractères de la base de la branche de release> :
+      #                               HEAD^2^1 (premier parent de la branche domestik/release fusionnée),
+      #                               HEAD^1 sans merge commit (squash, fast-forward). C'est l'image du
+      #                               merge de travail sur main d'où la MR de release est partie ; si main
+      #                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple)
       #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
-      #                     release-tag), obligatoire
+      #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
+      #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0
       #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
       #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
       #                     valeur qui le contredit fait échouer le composant.
@@ -310,6 +316,10 @@ spec:
       }
       # --- fin de scripts/lib.sh ---
 
+      if [ -z "${INPUT_RELEASE_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+        log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to promote"
+        exit 0
+      fi
       need_env DOMESTIK_IMAGE
       candidate_tag="$(input candidate_tag "")"
       candidate_from="$(input candidate_from "")"
@@ -332,23 +342,43 @@ spec:
       # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
       trust_cwd
 
+      # revision IMAGE : label org.opencontainers.image.revision de IMAGE (vide s'il n'y en a pas).
+      revision() {
+        crane config "$1" >"$work/config.json" </dev/null || die "cannot read the configuration of image $1"
+        tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p'
+      }
+
       case "$candidate_from" in
         rc)
           crane ls "$DOMESTIK_IMAGE" >"$work/tags" 2>"$work/err" || die "cannot list the tags of $DOMESTIK_IMAGE ($(head -c 300 "$work/err"))"
           prefix="$release_tag-rc."
-          best=-1
+          # Numéros des rc de la release, du plus grand au plus petit.
           while IFS= read -r t; do
             case "$t" in "$prefix"*) ;; *) continue ;; esac
             n="${t#"$prefix"}"
             case "$n" in '' | *[!0-9]*) continue ;; esac
-            if [ "$n" -gt "$best" ]; then best="$n"; fi
-          done <"$work/tags"
-          [ "$best" -ge 0 ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
-          candidate_tag="$prefix$best"
+            printf '%s\n' "$n"
+          done <"$work/tags" | sort -rn >"$work/rcs"
+          [ -s "$work/rcs" ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
+          # Tête de la branche de release fusionnée : second parent du merge, HEAD sans merge commit.
+          merged="$(git rev-parse --verify -q 'HEAD^2' || git rev-parse HEAD)"
+          candidate_tag=
+          while IFS= read -r n; do
+            rev="$(revision "$DOMESTIK_IMAGE:$prefix$n")" || exit 1
+            if [ -n "$rev" ] && git merge-base --is-ancestor "$rev" "$merged" 2>/dev/null </dev/null; then
+              candidate_tag="$prefix$n"
+              break
+            fi
+            log "skipping $prefix$n: built from ${rev:-an unknown commit}, not from the merged release branch ($merged)"
+          done <"$work/rcs"
+          [ -n "$candidate_tag" ] || die "no $release_tag-rc.<n> image built from the merged release branch ($merged): build the release branch again"
           ;;
         parent)
-          parent="$(git rev-parse --verify -q 'HEAD^1')" || die "HEAD has no parent commit: cannot find the image of the previous commit on main"
-          candidate_tag="dev-$(printf '%s' "$parent" | cut -c1-8)"
+          # Base de la branche de release : premier parent de la branche fusionnée (merge commit), sinon
+          # premier parent de HEAD (squash, fast-forward).
+          base="$(git rev-parse --verify -q 'HEAD^2^1' || git rev-parse --verify -q 'HEAD^1')" \
+            || die "HEAD has no parent commit: cannot find the image the release merge request started from"
+          candidate_tag="dev-$(printf '%s' "$base" | cut -c1-8)"
           ;;
       esac
       valid_tag "$candidate_tag"
@@ -361,8 +391,7 @@ spec:
 
       # Le label de l'image fait foi : candidate_commit ne sert que si l'image n'en a pas, et ne peut
       # jamais le contredire (sinon une entrée mal câblée désactiverait la vérification du code).
-      crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "cannot read the configuration of image $src"
-      label="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
+      label="$(revision "$DOMESTIK_IMAGE@$digest")" || exit 1
       if [ -n "$label" ] && [ -n "$commit" ]; then
         # Égaux si l'un est le préfixe de l'autre (SHA court ou complet).
         _n="${#label}"

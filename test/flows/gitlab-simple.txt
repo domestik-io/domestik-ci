@@ -7,38 +7,60 @@ domestik / status (.post, on_success)
 == merge request fix/x -> main
 domestik:branch-rules (.pre, on_success)
 domestik:build (build, on_success)
-domestik:push (build, on_success) needs [domestik:build]
 domestik:lint (test, on_success)
 domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
 domestik:scan (test, on_success) needs [domestik:push]
 domestik / status (.post, on_success)
 == merge fix/x on main
 domestik:branch-rules (.pre, on_success)
 domestik:build (build, on_success)
-domestik:push (build, on_success) needs [domestik:build]
 domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik:deploy-dev (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
+domestik:changelog (deploy, on_success) needs [domestik:deploy-dev]
+domestik / status (.post, on_success)
+== merge fix/x mentioning domestik/release on main
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik:deploy-dev (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
+domestik:changelog (deploy, on_success) needs [domestik:deploy-dev]
+domestik / status (.post, on_success)
+== squash with chore(release): inside the title on main
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
 domestik:scan (test, on_success) needs [domestik:push]
 domestik:deploy-dev (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
 domestik:changelog (deploy, on_success) needs [domestik:deploy-dev]
 domestik / status (.post, on_success)
 == merge request domestik/release -> main
 domestik:branch-rules (.pre, on_success)
+domestik:release-check (test, on_success)
 domestik / status (.post, on_success)
 == merge domestik/release on main
 domestik:branch-rules (.pre, on_success)
-domestik:release-tag (build, on_success)
-domestik:promote (deploy, on_success) needs [domestik:release-tag]
-domestik:deploy-prod (deploy, on_success) needs [domestik:promote]
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, on_success) needs [domestik:release-version,domestik:promote]
 domestik / status (.post, on_success)
 == squash domestik/release on main
 domestik:branch-rules (.pre, on_success)
-domestik:release-tag (build, on_success)
-domestik:promote (deploy, on_success) needs [domestik:release-tag]
-domestik:deploy-prod (deploy, on_success) needs [domestik:promote]
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, on_success) needs [domestik:release-version,domestik:promote]
 domestik / status (.post, on_success)
 == merge domestik/release on main, prod_approval manual
 domestik:branch-rules (.pre, on_success)
-domestik:release-tag (build, on_success)
-domestik:promote (deploy, on_success) needs [domestik:release-tag]
-domestik:deploy-prod (deploy, manual) needs [domestik:promote]
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, manual) needs [domestik:release-version,domestik:promote]
 domestik / status (.post, on_success)

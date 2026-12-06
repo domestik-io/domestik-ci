@@ -2,9 +2,9 @@
 
 ## Rôle
 
-Crée le tag Git `vx.y.z` du commit de release sur `main` : le tag est toujours posé par la CI, jamais à la main. Job `domestik:release-tag`, qui publie la version pour `promote` et `deploy`. Deux modes :
+Version de la release du commit sur `main`, et tag Git `vx.y.z` : le tag est toujours posé par la CI, jamais à la main. Job `domestik:release-tag`, qui publie la version pour `promote` et `deploy`. Avec `create: false`, il calcule la version et vérifie que le tag est libre sans le créer : les flows le lancent ainsi avant `promote` (job `domestik:release-version`), puis le relancent pour créer le tag après un `promote` réussi. Deux modes :
 
-- **`gitflow`** : la version est celle de la branche fusionnée, `release/x.y.z` ou `hotfix/x.y.z`. Elle est lue par l'API (GitLab : `GET /projects/:id/repository/commits/:sha/merge_requests` ; GitHub : `gh api repos/:owner/:repo/commits/:sha/pulls`), à défaut dans le message du commit de merge par défaut (`Merge branch 'release/1.4.0' into 'main'`, `Merge pull request #12 from owner/release/1.4.0`). Aucune branche reconnue (merge direct d'une feature sur `main`, squash d'un message réécrit) : le job échoue avec un message clair, rien n'est tagué.
+- **`gitflow`** : la version est celle de la branche fusionnée, `release/x.y.z` ou `hotfix/x.y.z`. Elle est lue par l'API (GitLab : `GET /projects/:id/repository/commits/:sha/merge_requests` ; GitHub : `gh api repos/:owner/:repo/commits/:sha/pulls`), à défaut dans le message du commit de merge par défaut (`Merge branch 'release/1.4.0' into 'main'`, `Merge pull request #12 from owner/release/1.4.0`). Aucune branche de release fusionnée (merge des branches de l'opérateur `domestik/ci-setup` ou `domestik/ci-flow`) : pas de release, le job réussit sans rien créer et publie `release=false` (`DOMESTIK_RELEASE=false`), que `promote` et `deploy` lisent pour ne rien faire. Si l'API n'a pas pu être lue et que le message ne dit rien, le job échoue : on ne saute pas une release faute de savoir.
 - **`simple`** : la version est la première entrée `## [x.y.z]` de `CHANGELOG.md`, écrite par le composant [changelog](changelog.md) dans la MR de release.
 
 Le tag est créé par l'API (GitLab `POST /projects/:id/repository/tags`, GitHub `POST /repos/:owner/:repo/git/refs`), sans `git push`. S'il existe déjà sur ce commit (pipeline relancé), le job réussit sans rien créer ; s'il existe sur un autre commit, il échoue : les versions sont immuables. Les flows ignorent les pipelines de tag : créer `vx.y.z` ne relance rien.
@@ -15,13 +15,15 @@ Le tag est créé par l'API (GitLab `POST /projects/:id/repository/tags`, GitHub
 |---|---|---|---|
 | `stage` | string | `build` | GitLab seulement : stage du job `domestik:release-tag` (avant `promote`). |
 | `mode` | string | obligatoire | `gitflow` ou `simple`, voir « Rôle ». |
+| `create` | string | `true` | `true` : crée le tag ; `false` : calcule la version et échoue si le tag existe sur un autre commit, sans le créer. |
 | `token` | string | `github.token` | GitHub seulement : jeton qui crée le tag (droit `contents: write`). |
 
 ## Sorties
 
 | Sortie | GitLab | GitHub |
 |---|---|---|
-| version (`x.y.z`) | variable `DOMESTIK_VERSION` (artifact dotenv `release-tag.env`), lue par `promote` comme `release_tag` par défaut | `steps.<id>.outputs.version` |
+| version (`x.y.z`, absente sans release) | variable `DOMESTIK_VERSION` (artifact dotenv `release-tag.env`), lue par `promote` comme `release_tag` par défaut | `steps.<id>.outputs.version` |
+| release (`true` ou `false`) | variable `DOMESTIK_RELEASE` ; `false` : `promote` et `deploy` sans entrée explicite ne font rien | `steps.<id>.outputs.release` |
 
 La version est aussi écrite sur la sortie standard du script.
 
@@ -29,7 +31,7 @@ La version est aussi écrite sur la sortie standard du script.
 
 | Variable | Secret | Usage |
 |---|---|---|
-| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab : project access token (scope `api` ; rôle Maintainer si les tags `v*` sont protégés) qui lit la MR et crée le tag. GitHub : entrée `token`. |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab : project access token (scope `api` ; rôle Maintainer si les tags `v*` sont protégés, DOM-47) qui lit la MR et crée le tag. GitHub : entrée `token` (`github.token` par défaut), pas de secret. |
 
 Le jeton passe par un fichier de configuration de `curl` en `0600` (GitLab) ou par `GH_TOKEN` (GitHub), jamais sur une ligne de commande. Variables GitLab utilisées : `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_COMMIT_SHA`.
 
@@ -53,6 +55,8 @@ include:
     - if: $CI_COMMIT_BRANCH == "main"
 ```
 
+Ici le tag est créé avant `promote` ; les flows séparent calcul et création (`create: false` dans un premier job, le tag après `promote`), voir [flow-gitflow](flow-gitflow.md).
+
 ## Exemple GitHub
 
 ```yaml github
@@ -70,11 +74,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - id: release-tag
+      - id: release-version
         uses: domestik-io/domestik-ci/actions/release-tag@v1
         with:
           mode: gitflow
-      - run: echo "tagged v${{ steps.release-tag.outputs.version }}"
+          create: "false"
+      - if: steps.release-version.outputs.release == 'true'
+        uses: domestik-io/domestik-ci/actions/release-tag@v1
+        with:
+          mode: gitflow
 ```
 
 ## Surcharger
