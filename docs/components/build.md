@@ -27,6 +27,8 @@ Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `im
 
 Sur GitLab, ce sont des artifacts du job (1 jour), lus par `domestik:push`.
 
+**Taille de `image.tar` sur GitLab** : un artifact est limité à 100 Mo par défaut, et une image Node ou Python dépasse souvent ce seuil ; l'envoi de l'artifact échoue alors, et `domestik:push` ne trouve pas l'image. Domestik relève la limite sur son GitLab. Sur le GitLab d'un client, relever la taille maximale des artifacts du projet ou de l'instance (`max_artifacts_size`).
+
 ## Variables et secrets
 
 | Variable | Secret | Usage |
