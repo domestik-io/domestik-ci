@@ -59,3 +59,12 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "npm run lint:strict" ]
 }
+
+@test "lint python without any dependency file does not read stdin" {
+  stub pip
+  stub python
+  INPUT_STACK=python run_script lint <<<'ruff'
+  [ "$status" -eq 0 ]
+  contains "$stderr" "aucun linter"
+  not_called '^(pip|python)'
+}

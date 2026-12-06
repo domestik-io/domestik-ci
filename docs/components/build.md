@@ -15,7 +15,7 @@ Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `im
 |---|---|---|---|
 | `stage` | string | `build` | GitLab seulement : stage du job `domestik:build`. |
 | `context` | string | `.` | Répertoire de build, relatif à la racine du dépôt. |
-| `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile, relatif à la racine du dépôt. |
+| `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile, relatif à la racine du dépôt (ou absolu). |
 | `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. |
 
 ## Sorties

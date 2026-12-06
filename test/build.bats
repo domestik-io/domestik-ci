@@ -84,3 +84,10 @@ setup() {
   [ "$status" -eq 1 ]
   contains "$stderr" "docker"
 }
+
+@test "build accepts an absolute dockerfile path" {
+  mkdir -p docker && touch docker/app.Dockerfile
+  INPUT_DOCKERFILE="$WORK/docker/app.Dockerfile" INPUT_STRATEGY=dockerfile run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--dockerfile=$WORK/docker/app.Dockerfile( |$)"
+}
