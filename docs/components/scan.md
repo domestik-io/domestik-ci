@@ -52,11 +52,14 @@ jobs:
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
+      # Tag dev-<sha court 8>, comme sur GitLab.
+      - id: sha
+        run: echo "short=${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"
       - uses: domestik-io/domestik-ci/actions/build@v1
       - id: push
         uses: domestik-io/domestik-ci/actions/push@v1
         with:
-          tag: dev-${{ github.sha }}
+          tag: dev-${{ steps.sha.outputs.short }}
       - uses: domestik-io/domestik-ci/actions/scan@v1
         with:
           digest: ${{ steps.push.outputs.digest }}
