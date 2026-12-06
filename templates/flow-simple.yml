@@ -4176,10 +4176,11 @@ workflow:
       #                     candidate_from
       #   candidate_from    calcul du candidat, au lieu de candidate_tag (flows) :
       #                       rc      le plus grand <release_tag>-rc.<n> du registre (tri numérique sur n,
-      #                               crane ls) construit depuis la branche de release fusionnée : son
-      #                               label de révision est un ancêtre de la tête de cette branche (HEAD^2,
-      #                               second parent du merge ; HEAD sans merge commit). Les rc d'une autre
-      #                               branche du même numéro sont ignorés (Gitflow)
+      #                               crane ls) construit depuis la branche de release fusionnée. HEAD
+      #                               commit de merge : son label de révision est un ancêtre (ou égal) de
+      #                               la tête de cette branche (HEAD^2). Sinon (squash, rebase,
+      #                               fast-forward) : le code de sa révision est identique à HEAD, hors
+      #                               CHANGELOG.md. Les autres rc du même numéro sont ignorés (Gitflow)
       #                       parent  dev-<8 premiers caractères de la base de la branche de release> :
       #                               HEAD^2^1 (premier parent de la branche domestik/release fusionnée),
       #                               HEAD^1 sans merge commit (squash, fast-forward). C'est l'image du
@@ -4187,7 +4188,8 @@ workflow:
       #                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple)
       #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
       #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
-      #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0
+      #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
+      #                     sorties digest et tag vides
       #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
       #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
       #                     valeur qui le contredit fait échouer le composant.
@@ -4451,6 +4453,9 @@ workflow:
 
       if [ -z "${INPUT_RELEASE_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
         log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to promote"
+        # Sorties vides : le dotenv existe toujours (GitLab ne manque jamais l'artifact).
+        output digest ""
+        output tag ""
         exit 0
       fi
       need_env DOMESTIK_IMAGE
@@ -4493,18 +4498,27 @@ workflow:
             printf '%s\n' "$n"
           done <"$work/tags" | sort -rn >"$work/rcs"
           [ -s "$work/rcs" ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
-          # Tête de la branche de release fusionnée : second parent du merge, HEAD sans merge commit.
-          merged="$(git rev-parse --verify -q 'HEAD^2' || git rev-parse HEAD)"
+          # Merge commit : tête de la branche fusionnée (HEAD^2), dont le rc doit être un ancêtre. Squash,
+          # rebase, fast-forward : pas de second parent, le rc doit avoir le code de HEAD.
+          merged="$(git rev-parse --verify -q 'HEAD^2' || true)"
           candidate_tag=
           while IFS= read -r n; do
             rev="$(revision "$DOMESTIK_IMAGE:$prefix$n")" || exit 1
-            if [ -n "$rev" ] && git merge-base --is-ancestor "$rev" "$merged" 2>/dev/null </dev/null; then
-              candidate_tag="$prefix$n"
-              break
+            if [ -n "$rev" ] && git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
+              if [ -n "$merged" ]; then
+                if git merge-base --is-ancestor "$rev" "$merged" </dev/null; then candidate_tag="$prefix$n"; break; fi
+              elif git diff --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
+                candidate_tag="$prefix$n"
+                break
+              fi
             fi
-            log "skipping $prefix$n: built from ${rev:-an unknown commit}, not from the merged release branch ($merged)"
+            if [ -n "$merged" ]; then
+              log "skipping $prefix$n: built from ${rev:-an unknown commit}, not from the merged release branch ($merged)"
+            else
+              log "skipping $prefix$n: built from ${rev:-an unknown commit}, whose code differs from HEAD"
+            fi
           done <"$work/rcs"
-          [ -n "$candidate_tag" ] || die "no $release_tag-rc.<n> image built from the merged release branch ($merged): build the release branch again"
+          [ -n "$candidate_tag" ] || die "no $release_tag-rc.<n> image built from the merged release branch (${merged:-code of HEAD}): build the release branch again"
           ;;
         parent)
           # Base de la branche de release : premier parent de la branche fusionnée (merge commit), sinon
@@ -4989,11 +5003,14 @@ workflow:
     name: "alpine:3.22"
     entrypoint: [""]
   resource_group: domestik-deploy-prod
+  # Pas de prod sans tag : deploy-prod attend aussi release-tag.
   needs:
     - job: "domestik:release-version"
       artifacts: true
     - job: "domestik:promote"
       artifacts: true
+    - job: "domestik:release-tag"
+      artifacts: false
   variables:
     INPUT_ENV: prod
     INPUT_REVISION: $CI_COMMIT_SHA

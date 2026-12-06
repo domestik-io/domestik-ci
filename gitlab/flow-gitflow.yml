@@ -247,8 +247,11 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  # Après tous les jobs qui valident le commit (test, push, scan, deploy-staging) : un rc en échec
+  # ne reçoit pas de commit de changelog.
   needs:
-    - job: "domestik:test"
+    - job: "domestik:deploy-staging"
+      artifacts: false
   variables:
     INPUT_MODE: gitflow
     INPUT_BRANCH: $CI_COMMIT_BRANCH
@@ -326,11 +329,14 @@ workflow:
     name: "@@image ALPINE@@"
     entrypoint: [""]
   resource_group: domestik-deploy-prod
+  # Pas de prod sans tag : deploy-prod attend aussi release-tag.
   needs:
     - job: "domestik:release-version"
       artifacts: true
     - job: "domestik:promote"
       artifacts: true
+    - job: "domestik:release-tag"
+      artifacts: false
   variables:
     INPUT_ENV: prod
     INPUT_REVISION: $CI_COMMIT_SHA

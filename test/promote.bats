@@ -237,8 +237,67 @@ label() {
 }
 
 @test "promote does nothing when the pipeline has no release" {
+  export DOMESTIK_OUTPUT="$WORK/out" DOMESTIK_OUTPUT_FORMAT=dotenv
   INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc INPUT_RELEASE_TAG= DOMESTIK_RELEASE=false run_script promote
   [ "$status" -eq 0 ]
   contains "$stderr" "nothing to promote"
   [ -z "$output" ]
+  # Le dotenv existe toujours, valeurs vides.
+  [ "$(cat out)" = "$(printf 'DOMESTIK_DIGEST=\nDOMESTIK_TAG=')" ]
+}
+
+# release_branch : branche release/1.0.0 depuis CANDIDATE, deux commits de code (rc.1 sur le
+# premier, rc.2 sur le second) ; rc.3 construit depuis une autre branche. Exporte R2.
+release_branch() {
+  main=$(git rev-parse --abbrev-ref HEAD)
+  git checkout -q -b other && echo 'other' >src/other.js && git add src && git commit -qm 'feat: other'
+  label 3 "$(git rev-parse HEAD)"
+  git checkout -q "$main" && git checkout -q -b release/1.0.0
+  echo 'v1.1' >src/app.js && git commit -qam 'fix: stabilisation 1'
+  label 1 "$(git rev-parse HEAD)"
+  echo 'v1.2' >src/app.js && git commit -qam 'fix: stabilisation 2'
+  R2=$(git rev-parse HEAD)
+  label 2 "$R2"
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  git checkout -q "$main"
+}
+
+@test "promote finds the rc of a squash-merged release branch by its code" {
+  release_branch
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.2")
+  git merge -q --squash release/1.0.0 && git commit -qm 'Release 1.0.0 (#4)'
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  contains "$stderr" "skipping 1.0.0-rc.3"
+  contains "$stderr" "candidate: 1.0.0-rc.2"
+}
+
+@test "promote finds the rc of a rebase-merged release branch by its code" {
+  release_branch
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.2")
+  git commit -q --allow-empty -m 'chore: main moved (rebase rewrites the release commits)'
+  git cherry-pick "$(git rev-parse release/1.0.0~2)" "$(git rev-parse release/1.0.0~1)" "$(git rev-parse release/1.0.0)" >/dev/null
+  [ -z "$(git rev-parse --verify -q 'HEAD^2' || true)" ]
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  contains "$stderr" "candidate: 1.0.0-rc.2"
+}
+
+@test "promote refuses a squash merge whose code matches no rc" {
+  release_branch
+  git merge -q --squash release/1.0.0 && echo 'v9' >src/app.js && git add -A && git commit -qm 'Release 1.0.0, edited'
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "no 1.0.0-rc.<n> image built from the merged release branch"
+}
+
+@test "promote takes the rc of a merge-committed release branch by ancestry" {
+  release_branch
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.2")
+  git merge -q --no-ff -m "Merge branch 'release/1.0.0' into 'main'" release/1.0.0
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
 }

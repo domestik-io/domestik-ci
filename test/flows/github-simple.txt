@@ -15,21 +15,21 @@ branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
 deploy-dev [needs test,build] : deploy
-changelog [needs deploy-dev] : changelog
+changelog [needs test,build,deploy-dev] : changelog
 status [always]
 == merge fix/x mentioning domestik/release on main
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
 deploy-dev [needs test,build] : deploy
-changelog [needs deploy-dev] : changelog
+changelog [needs test,build,deploy-dev] : changelog
 status [always]
 == squash with chore(release): inside the title on main
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
 deploy-dev [needs test,build] : deploy
-changelog [needs deploy-dev] : changelog
+changelog [needs test,build,deploy-dev] : changelog
 status [always]
 == pull request domestik/release -> main
 branch-rules : branch-rules

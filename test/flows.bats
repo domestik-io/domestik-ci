@@ -90,7 +90,7 @@ blocks() {
     done <"$BATS_TEST_TMPDIR/deploys"
     grep '^domestik:deploy-prod ' "$f" >"$BATS_TEST_TMPDIR/deploys"
     [ -s "$BATS_TEST_TMPDIR/deploys" ]
-    while IFS= read -r l; do contains "$l" "domestik:promote]"; done <"$BATS_TEST_TMPDIR/deploys"
+    while IFS= read -r l; do contains "$l" "domestik:promote,"; done <"$BATS_TEST_TMPDIR/deploys"
   done
   for f in "$BATS_FILE_TMPDIR"/github-*.txt; do
     # Le scan est une étape du job build : deploy attend test et build.
@@ -227,5 +227,33 @@ blocks() {
     [ "$(yq '.jobs.release.steps[] | select(.id == "release-tag") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
     contains "$(yq '.jobs.deploy-prod.if' "$w")" "needs.release.outputs.release == 'true'"
     contains "$(yq '.jobs.deploy-prod-manual.if' "$w")" "needs.release.outputs.release == 'true'"
+  done
+}
+
+@test "flows run changelog only after every job that validates the commit" {
+  need_render
+  # changelog pousse un commit qui ne change que CHANGELOG.md ; sur GitHub il y pose lui-même
+  # « domestik / status » = success : il ne doit tourner qu'après test, build (push, scan) et le
+  # déploiement du commit parent.
+  for f in "$BATS_FILE_TMPDIR"/github-*.txt; do
+    grep '^changelog ' "$f" >"$BATS_TEST_TMPDIR/changelog"
+    [ -s "$BATS_TEST_TMPDIR/changelog" ]
+    while IFS= read -r l; do
+      contains "$l" "[needs test,build,deploy-"
+    done <"$BATS_TEST_TMPDIR/changelog"
+  done
+  for f in "$BATS_FILE_TMPDIR"/gitlab-*.txt; do
+    grep '^domestik:changelog ' "$f" >"$BATS_TEST_TMPDIR/changelog"
+    [ -s "$BATS_TEST_TMPDIR/changelog" ]
+    while IFS= read -r l; do contains "$l" "needs [domestik:deploy-"; done <"$BATS_TEST_TMPDIR/changelog"
+    # Le déploiement attendu attend lui-même test, scan et push.
+    grep -E '^domestik:deploy-(dev|staging) ' "$f" >"$BATS_TEST_TMPDIR/deploys"
+    while IFS= read -r l; do
+      contains "$l" "domestik:test"; contains "$l" "domestik:scan"; contains "$l" "domestik:push"
+    done <"$BATS_TEST_TMPDIR/deploys"
+    # Pas de prod sans tag.
+    grep '^domestik:deploy-prod ' "$f" >"$BATS_TEST_TMPDIR/prod"
+    [ -s "$BATS_TEST_TMPDIR/prod" ]
+    while IFS= read -r l; do contains "$l" "domestik:release-tag"; done <"$BATS_TEST_TMPDIR/prod"
   done
 }

@@ -27,14 +27,14 @@ branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
 deploy-staging [needs test,build] : deploy
-changelog [needs test] : changelog
+changelog [needs test,build,deploy-staging] : changelog
 status [always]
 == push hotfix/1.0.1
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
 deploy-staging [needs test,build] : deploy
-changelog [needs test] : changelog
+changelog [needs test,build,deploy-staging] : changelog
 status [always]
 == pull request release/1.0.0 -> main
 branch-rules : branch-rules

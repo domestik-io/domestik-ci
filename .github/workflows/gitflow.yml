@@ -192,12 +192,14 @@ jobs:
 
   # CHANGELOG.md de la branche de release, poussé avec github.token : ce push ne déclenche aucun
   # run (limite GitHub), le job pose donc lui-même le statut « domestik / status » sur le commit
-  # (qui ne change que CHANGELOG.md) pour que la PR release -> main garde son check requis.
+  # (qui ne change que CHANGELOG.md) pour que la PR release -> main garde son check requis. Il ne
+  # tourne qu'après tous les jobs qui valident le commit parent (test, build + push + scan,
+  # deploy-staging) : un rc en échec ne reçoit jamais ce statut.
   changelog:
     if: >-
       github.event_name == 'push' &&
       (startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/'))
-    needs: [test]
+    needs: [test, build, deploy-staging]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
