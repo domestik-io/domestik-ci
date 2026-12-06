@@ -5,9 +5,14 @@
 #
 #   gh-run.sh lint|test|build|push|scan
 #
-# Le dépôt du client ($GITHUB_WORKSPACE) est monté sur /workspace, ce dépôt-ci sur /domestik-ci.
-# Les variables INPUT_* et DOMESTIK_* sont transmises par leur nom (docker run -e NOM), jamais par
-# leur valeur. Les sorties du composant sont recopiées dans $GITHUB_OUTPUT.
+# Le dépôt du client ($GITHUB_WORKSPACE) est monté sur /workspace, ce dépôt-ci sur /domestik-ci :
+# gh-run.sh doit donc tourner sur l'hôte du runner, pas dans un conteneur (job « container: »,
+# act_runner en mode conteneur), sinon ces chemins ne sont pas ceux que voit le démon Docker.
+# Les variables sont transmises par leur nom (docker run -e NOM), jamais par leur valeur, et
+# seulement celles dont le composant a besoin : lint et test (scripts tiers, postinstall…) ne
+# reçoivent aucun identifiant. Les sorties du composant sont recopiées dans $GITHUB_OUTPUT.
+# Le composant tourne avec umask 0000 (comme sur un runner GitLab) : le runner, qui n'est pas
+# l'utilisateur du conteneur, peut ensuite nettoyer le workspace.
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -21,6 +26,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 workspace="${GITHUB_WORKSPACE:-$(pwd)}"
 # shellcheck source=images.env
 . "$root/images.env"
+
+if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+  log "AVERTISSEMENT: gh-run.sh tourne dans un conteneur : les montages -v $workspace et -v $root désignent des chemins de l'hôte du démon Docker, qui peuvent ne pas exister (runner en mode hôte attendu)"
+fi
 
 cd "$workspace"
 case "$component" in
@@ -41,6 +50,9 @@ case "$component" in
       image="$DOMESTIK_KANIKO_IMAGE"
     else
       image="$DOMESTIK_CNB_IMAGE"
+      # L'image Paketo tourne sous l'utilisateur cnb (uid 1002), le workspace appartient à celui
+      # du runner : lifecycle doit pouvoir y écrire (application, image.ref).
+      chmod -R a+rwX "$workspace"
     fi
     ;;
   push) image="$DOMESTIK_CRANE_IMAGE" ;;
@@ -49,9 +61,21 @@ esac
 
 out=".domestik-output-$component"
 rm -f "$out"
+# Variables transmises : toutes les INPUT_*, et les DOMESTIK_* dont le composant a besoin.
+case "$component" in
+  lint | test) pass='^INPUT_' ;;
+  build)
+    if [ "$image" = "$DOMESTIK_CNB_IMAGE" ]; then
+      pass='^(INPUT_|DOMESTIK_IMAGE$|DOMESTIK_REGISTRY$|DOMESTIK_REGISTRY_USER$|DOMESTIK_REGISTRY_PASSWORD$)'
+    else
+      pass='^(INPUT_|DOMESTIK_IMAGE$)'
+    fi
+    ;;
+  *) pass='^(INPUT_|DOMESTIK_)' ;;
+esac
 # Arguments -e NOM, construits dans "$@" (sh POSIX n'a pas de tableaux).
 set --
-for name in $(env | grep -oE '^(INPUT|DOMESTIK)_[A-Za-z0-9_]*=' | tr -d = | sort -u); do
+for name in $(env | grep -oE '^(INPUT|DOMESTIK)_[A-Za-z0-9_]*=' | tr -d = | grep -E "$pass" | sort -u); do
   [ "$name" = DOMESTIK_OUTPUT ] || set -- "$@" -e "$name"
 done
 
@@ -61,7 +85,7 @@ docker run --rm \
   -v "$workspace:/workspace" -w /workspace \
   -v "$root:/domestik-ci:ro" \
   "$@" -e "DOMESTIK_OUTPUT=/workspace/$out" \
-  --entrypoint "" "$image" sh "/domestik-ci/scripts/$component.sh" || status=$?
+  --entrypoint "" "$image" sh -c 'umask 0000 && exec sh "$0"' "/domestik-ci/scripts/$component.sh" || status=$?
 
 if [ -f "$out" ]; then
   if [ -n "${GITHUB_OUTPUT:-}" ]; then cat "$out" >>"$GITHUB_OUTPUT"; fi

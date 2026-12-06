@@ -101,5 +101,5 @@ Pour utiliser un autre outil de build, remplacez `domestik:build` par votre job,
 |---|---|---|
 | GitLab Domestik | oui | runner Domestik, sous gVisor |
 | GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
-| GitHub | oui | runner avec Docker (runners hébergés par GitHub : oui) |
-| Gitea / Forgejo | oui | actions GitHub (Forgejo Actions), runner avec Docker |
+| GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
+| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |
