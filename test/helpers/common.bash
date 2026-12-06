@@ -10,7 +10,9 @@ SCRIPTS="$ROOT/scripts"
 SH="${DOMESTIK_TEST_SHELL:-sh}"
 
 # common_setup : répertoire de travail vierge, stubs en tête du PATH, aucune entrée ni
-# variable DOMESTIK_* héritée de l'environnement du développeur.
+# variable DOMESTIK_* héritée de l'environnement du développeur, ni variable de la CI qui lance
+# les tests (GITHUB_ACTIONS, GITLAB_CI, CI, GITHUB_*, CI_*, GH_TOKEN…) : les scripts en déduisent
+# la plateforme et ses API. Les tests qui en ont besoin les posent eux-mêmes.
 common_setup() {
   WORK="$BATS_TEST_TMPDIR/work"
   STUBS="$BATS_TEST_TMPDIR/stubs"
@@ -20,7 +22,9 @@ common_setup() {
   export CALLS
   export PATH="$STUBS:$PATH"
   local v
-  for v in $(env | grep -oE '^(INPUT|DOMESTIK)_[A-Z0-9_]*=' | tr -d =); do unset "$v"; done
+  for v in $(env | grep -oE '^((INPUT|DOMESTIK|GITHUB|GITLAB|CI|RUNNER|ACTIONS|GITEA|FORGEJO)_[A-Za-z0-9_]*|CI|GITLAB_CI|GITHUB_ACTIONS|GH_TOKEN|GH_HOST|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN)=' | tr -d =); do
+    unset "$v"
+  done
   cd "$WORK"
 }
 
