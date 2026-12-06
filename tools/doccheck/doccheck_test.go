@@ -91,6 +91,40 @@ func TestDocCheck_MissingExample(t *testing.T) {
 	assertProblem(t, problems, "docs/components/hello.md", "```yaml github", "## Exemple GitHub")
 }
 
+// GitHub accepte action.yaml autant qu'action.yml : un tel composant doit aussi être documenté.
+func TestDocCheck_ActionYamlNeedsPage(t *testing.T) {
+	problems, err := Check(fixture("action-yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "bar", "docs/components/bar.md", "absente")
+}
+
+// Le CI/CD Catalog accepte aussi templates/<nom>/template.yml.
+func TestDocCheck_TemplateDirNeedsPage(t *testing.T) {
+	problems, err := Check(fixture("template-dir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "baz", "docs/components/baz.md", "absente")
+}
+
+func TestDocCheck_EmptySection(t *testing.T) {
+	problems, err := Check(fixture("empty-section"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "docs/components/hello.md", "## Sorties", "vide")
+}
+
+func TestDocCheck_DuplicateWrapper(t *testing.T) {
+	problems, err := Check(fixture("duplicate-wrapper"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "hello", "action.yml", "action.yaml")
+}
+
 func TestExtract_RemovesStaleFiles(t *testing.T) {
 	out := t.TempDir()
 	stale := filepath.Join(out, "gitlab", "removed.example-1.yml")

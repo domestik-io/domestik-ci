@@ -37,8 +37,8 @@ Les scripts sont en **sh POSIX** (`shellcheck shell=sh`, POSIX strict) : les ima
 
 **Un composant sans page de documentation complète ne se publie pas** : la CI échoue. `doccheck` vérifie pour chaque composant :
 
-- la présence de `docs/components/<composant>.md` ;
-- les sections, dans cet ordre : `## Rôle`, `## Entrées`, `## Sorties`, `## Variables et secrets`, `## Exemple GitLab`, `## Exemple GitHub`, `## Surcharger`, `## Compatibilité` ;
+- la présence de `docs/components/<composant>.md`, pour tout composant trouvé sous `templates/` (`<nom>.yml`, `<nom>.yaml`, `<nom>/template.yml`) ou `actions/` (`<nom>/action.yml`, `<nom>/action.yaml`), une seule enveloppe par plateforme ;
+- les sections, toutes non vides, dans cet ordre : `## Rôle`, `## Entrées`, `## Sorties`, `## Variables et secrets`, `## Exemple GitLab`, `## Exemple GitHub`, `## Surcharger`, `## Compatibilité` ;
 - que chaque entrée déclarée (`spec.inputs` du composant GitLab, `inputs` de l'action GitHub) apparaît entre backquotes dans `## Entrées` ;
 - un bloc ```` ```yaml gitlab ```` dans `## Exemple GitLab` si le composant existe pour GitLab, un bloc ```` ```yaml github ```` dans `## Exemple GitHub` s'il existe pour GitHub.
 

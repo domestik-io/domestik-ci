@@ -35,8 +35,10 @@ const (
 // component : un composant du catalogue et ses enveloppes par plateforme.
 type component struct {
 	name   string
-	gitlab string // templates/<name>.yml, relatif à la racine ; vide si absent
-	github string // actions/<name>/action.yml, relatif à la racine ; vide si absent
+	gitlab string // templates/<name>.yml (ou .yaml, ou <name>/template.yml), relatif à la racine ; vide si absent
+	github string // actions/<name>/action.yml (ou .yaml), relatif à la racine ; vide si absent
+	// duplicates : enveloppes en double pour une même plateforme (ex. action.yml et action.yaml).
+	duplicates []string
 }
 
 func (c component) page() string { return filepath.Join("docs", "components", c.name+".md") }
@@ -83,6 +85,9 @@ func checkComponent(root string, c component) ([]string, error) {
 	sections := parseSections(string(data))
 
 	var problems []string
+	for _, d := range c.duplicates {
+		problems = append(problems, fmt.Sprintf("%s : %s", c.name, d))
+	}
 	pos := make(map[string]int, len(sections))
 	for i, s := range sections {
 		if _, seen := pos[s.title]; !seen {
@@ -100,6 +105,9 @@ func checkComponent(root string, c component) ([]string, error) {
 			ordered = false
 		}
 		last = i
+		if strings.TrimSpace(sections[i].body) == "" {
+			problems = append(problems, fmt.Sprintf("%s : section « %s » vide", page, want))
+		}
 	}
 	if !ordered {
 		problems = append(problems, fmt.Sprintf("%s : sections dans le désordre, ordre attendu : %s",
@@ -141,7 +149,9 @@ func checkComponent(root string, c component) ([]string, error) {
 	return problems, nil
 }
 
-// discover liste les composants : templates/<name>.yml (GitLab) et actions/<name>/action.yml (GitHub).
+// discover liste les composants. GitLab : templates/<nom>.yml, templates/<nom>.yaml ou
+// templates/<nom>/template.yml (formes du CI/CD Catalog). GitHub : actions/<nom>/action.yml ou
+// action.yaml. Deux enveloppes pour un même composant et une même plateforme sont signalées.
 func discover(root string) ([]component, error) {
 	byName := map[string]*component{}
 	get := func(n string) *component {
@@ -152,21 +162,42 @@ func discover(root string) ([]component, error) {
 		byName[n] = c
 		return c
 	}
-	tpls, err := filepath.Glob(filepath.Join(root, "templates", "*.yml"))
-	if err != nil {
-		return nil, err
+	set := func(field *string, c *component, rel string) {
+		if *field != "" {
+			c.duplicates = append(c.duplicates, fmt.Sprintf("deux enveloppes pour la même plateforme : %s et %s", *field, rel))
+			return
+		}
+		*field = rel
 	}
-	for _, p := range tpls {
-		n := strings.TrimSuffix(filepath.Base(p), ".yml")
-		get(n).gitlab = filepath.Join("templates", n+".yml")
+	globs := []struct {
+		pattern string
+		name    func(rel string) string
+		gitlab  bool
+	}{
+		{filepath.Join("templates", "*.yml"), func(r string) string { return strings.TrimSuffix(filepath.Base(r), ".yml") }, true},
+		{filepath.Join("templates", "*.yaml"), func(r string) string { return strings.TrimSuffix(filepath.Base(r), ".yaml") }, true},
+		{filepath.Join("templates", "*", "template.yml"), func(r string) string { return filepath.Base(filepath.Dir(r)) }, true},
+		{filepath.Join("actions", "*", "action.yml"), func(r string) string { return filepath.Base(filepath.Dir(r)) }, false},
+		{filepath.Join("actions", "*", "action.yaml"), func(r string) string { return filepath.Base(filepath.Dir(r)) }, false},
 	}
-	acts, err := filepath.Glob(filepath.Join(root, "actions", "*", "action.yml"))
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range acts {
-		n := filepath.Base(filepath.Dir(p))
-		get(n).github = filepath.Join("actions", n, "action.yml")
+	for _, g := range globs {
+		paths, err := filepath.Glob(filepath.Join(root, g.pattern))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return nil, err
+			}
+			c := get(g.name(rel))
+			if g.gitlab {
+				set(&c.gitlab, c, rel)
+			} else {
+				set(&c.github, c, rel)
+			}
+		}
 	}
 	comps := make([]component, 0, len(byName))
 	for _, c := range byName {
