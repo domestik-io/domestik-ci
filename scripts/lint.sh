@@ -31,8 +31,12 @@ case "$stack" in
     npm run lint --if-present
     ;;
   python)
-    # shellcheck disable=SC2046 # liste de fichiers volontairement découpée
-    if ! grep -Eiqs '(^|[^a-z0-9_-])ruff([^a-z0-9_-]|$)' $(ls requirements*.txt pyproject.toml 2>/dev/null); then
+    # Fichiers de dépendances présents, dans "$@" ; sans fichier, grep lirait l'entrée standard.
+    set --
+    for f in requirements*.txt pyproject.toml; do
+      if [ -f "$f" ]; then set -- "$@" "$f"; fi
+    done
+    if [ "$#" -eq 0 ] || ! grep -Eiqs '(^|[^a-z0-9_-])ruff([^a-z0-9_-]|$)' "$@"; then
       none python "ruff n'est déclaré ni dans requirements*.txt ni dans pyproject.toml"
     fi
     if [ -f requirements.txt ]; then

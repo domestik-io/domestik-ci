@@ -25,6 +25,10 @@ strategy="$(input strategy auto)"
 
 [ -d "$context" ] || die "répertoire de build introuvable : $context"
 context_abs="$(cd "$context" && pwd)"
+case "$dockerfile" in
+  /*) dockerfile_abs="$dockerfile" ;;
+  *) dockerfile_abs="$root/$dockerfile" ;;
+esac
 
 case "$strategy" in
   auto)
@@ -45,7 +49,7 @@ if [ "$strategy" = dockerfile ]; then
   log "kaniko : $dockerfile, contexte $context"
   executor \
     --context="dir://$context_abs" \
-    --dockerfile="$root/$dockerfile" \
+    --dockerfile="$dockerfile_abs" \
     --destination="$DOMESTIK_IMAGE:build" \
     --no-push \
     --tar-path="$root/image.tar"
