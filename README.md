@@ -8,7 +8,7 @@ Spec : `domestik-docs/docs/superpowers/plans/2026-12-05-sp02-git-ci-design.md` (
 
 ```
 scripts/<composant>.sh      logique des composants (sh POSIX), commune aux plateformes
-scripts/lib.sh              log, die, need_env, need_cmd, input, output, detect_stack, registry_auth
+scripts/lib.sh              log, die, need_env, need_cmd, input, output, detect_stack, registry_auth, valid_tag, valid_digest, ensure_pkgs
 scripts/gh-run.sh           GitHub/Forgejo : lance un composant dans son image de job (docker run)
 images.env                  images des jobs, épinglées : une seule source pour GitLab et GitHub
 gitlab/<composant>.yml      sources des composants GitLab (marqueurs @@script et @@image)
@@ -22,14 +22,14 @@ tools/gentemplates/         génération de templates/ depuis gitlab/, scripts/ 
 test/*.bats                 tests des scripts (bats-core), stubs et faux services dans test/helpers/
 ```
 
-Un composant = un nom, présent dans `templates/` (GitLab), dans `actions/` (GitHub), ou dans les deux. Composants livrés : `lint`, `test`, `build`, `push`, `scan`.
+Un composant = un nom, présent dans `templates/` (GitLab), dans `actions/` (GitHub), ou dans les deux. Composants livrés : `lint`, `test`, `build`, `push`, `scan`, `promote`, `deploy`.
 
 ## Un script, deux plateformes
 
 La logique d'un composant est un seul script, `scripts/<composant>.sh`, qui tourne dans la même image de job (`images.env`) sur les deux plateformes :
 
 - **GitLab** : un job ne voit que le dépôt du client. `make generate` recopie donc le script, avec `lib.sh`, dans le composant publié `templates/<composant>.yml`. La CI échoue si `templates/` n'est pas à jour (`make check-generated`), et un test bats lance le script extrait du composant.
-- **GitHub, Forgejo** : l'action appelle `scripts/gh-run.sh`, qui lance le script dans l'image de job avec `docker run` (le dépôt du client sur `/workspace`, avec `umask 0000`). Le runner doit avoir Docker et lancer l'étape sur l'hôte (pas de job `container:`, act_runner en mode hôte) : les chemins montés sont ceux de l'hôte. Seuls `push`, `scan` et le build buildpacks reçoivent les identifiants du registre ; `lint` et `test` n'en reçoivent aucun. Forgejo n'est pas encore vérifié.
+- **GitHub, Forgejo** : l'action appelle `scripts/gh-run.sh`, qui lance le script dans l'image de job avec `docker run` (le dépôt du client sur `/workspace`, avec `umask 0000`). Le runner doit avoir Docker et lancer l'étape sur l'hôte (pas de job `container:`, act_runner en mode hôte) : les chemins montés sont ceux de l'hôte. Seuls `push`, `scan`, `promote`, `deploy` et le build buildpacks reçoivent les identifiants (registre, repo de config) ; `lint` et `test` n'en reçoivent aucun. Forgejo n'est pas encore vérifié.
 
 Les scripts sont en **sh POSIX** (`shellcheck shell=sh`, POSIX strict) : les images kaniko et crane (`-debug`) n'ont que le sh de busybox. La CI lance les tests bats sous `sh` et sous `busybox sh`. Entrées : variables `INPUT_<NOM>` ; configuration : variables `DOMESTIK_*` posées par l'opérateur ; sorties : `$DOMESTIK_OUTPUT` (`$GITHUB_OUTPUT`, ou dotenv GitLab `DOMESTIK_<NOM>`).
 

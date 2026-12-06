@@ -1,0 +1,22 @@
+name: domestik deploy
+description: "Déploie une image : commit de envs/<env>/image.yaml dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
+inputs:
+  env:
+    description: Environnement (dossier envs/<env>/ du repo de config).
+    required: true
+  tag:
+    description: Tag de l'image déployée.
+    required: true
+  digest:
+    description: Digest (sha256:…) de l'image, sortie digest de push ou promote.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        INPUT_ENV: ${{ inputs.env }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_DIGEST: ${{ inputs.digest }}
+        INPUT_REVISION: ${{ github.sha }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" deploy

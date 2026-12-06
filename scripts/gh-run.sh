@@ -3,7 +3,7 @@
 # Lance un composant sur un runner GitHub Actions ou Forgejo Actions : son script, dans la même
 # image de job que sur GitLab (images.env), avec docker run. Appelé par actions/<composant>.
 #
-#   gh-run.sh lint|test|build|push|scan
+#   gh-run.sh lint|test|build|push|scan|promote|deploy
 #
 # Le dépôt du client ($GITHUB_WORKSPACE) est monté sur /workspace, ce dépôt-ci sur /domestik-ci :
 # gh-run.sh doit donc tourner sur l'hôte du runner, pas dans un conteneur (job « container: »,
@@ -18,8 +18,8 @@
 
 component="${1:-}"
 case "$component" in
-  lint | test | build | push | scan) ;;
-  *) die "composant inconnu : ${component:-?} (lint, test, build, push ou scan)" ;;
+  lint | test | build | push | scan | promote | deploy) ;;
+  *) die "composant inconnu : ${component:-?} (lint, test, build, push, scan, promote ou deploy)" ;;
 esac
 need_cmd docker
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,7 +56,7 @@ case "$component" in
     fi
     ;;
   push) image="$DOMESTIK_CRANE_IMAGE" ;;
-  scan) image="$DOMESTIK_ALPINE_IMAGE" ;;
+  scan | promote | deploy) image="$DOMESTIK_ALPINE_IMAGE" ;;
 esac
 
 out=".domestik-output-$component"

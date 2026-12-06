@@ -1,0 +1,110 @@
+# promote
+
+## Rôle
+
+Publie l'image validée (le dernier rc, ou la dernière image `dev-…`) sous son tag de release `x.y.z`, **sans reconstruire** : `crane copy` par digest, le digest de la release est donc celui de l'image qui a été testée. Job `domestik:promote`, qui publie le digest pour les jobs suivants (`deploy`).
+
+Avant la copie, le composant vérifie que le code n'a pas changé depuis l'image validée : `git diff --name-only <commit de l'image> HEAD` ne doit lister que `CHANGELOG.md` (la PR de release ne modifie que lui). Si un autre fichier diffère, le job **échoue** (« le code diffère de l'image validée »), avec la liste des fichiers : aucun tag de release n'est créé, rien n'est déployé. Il faut alors produire une nouvelle image candidate (un nouveau rc) depuis ce code.
+
+Le commit de l'image validée est lu dans son label `org.opencontainers.image.revision`, posé par [build](build.md). Le label fait foi : l'entrée `candidate_commit` ne sert que pour une image sans label, et si elle contredit le label le job échoue en nommant les deux commits (une entrée mal câblée ne peut donc pas désactiver la vérification).
+
+Sur GitLab, `domestik:deploy` déclare `needs` sur `domestik:promote` (optionnel) : si promote échoue, le déploiement ne s'exécute pas. Un client qui surcharge `needs` de `domestik:deploy` pour la prod doit y garder `domestik:promote`.
+
+Cas sans effet : si le tag de release existe déjà et pointe sur la même image (pipeline relancé), le job réussit sans rien copier. S'il pointe sur une autre image, le job échoue : les tags de release sont immuables dans Harbor.
+
+## Entrées
+
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:promote`. |
+| `candidate_tag` | string | obligatoire | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. |
+| `release_tag` | string | obligatoire | Tag de release, par exemple `1.4.0`. |
+| `candidate_commit` | string | vide | Commit de l'image validée, utilisé seulement si l'image n'a pas de label `org.opencontainers.image.revision`. Contredire le label fait échouer le job. |
+
+## Sorties
+
+| Sortie | GitLab | GitHub |
+|---|---|---|
+| digest (`sha256:…`) | variable `DOMESTIK_DIGEST` (artifact dotenv `promote.env`), visible des jobs qui ont `needs: domestik:promote` | `steps.<id>.outputs.digest` |
+
+Le digest est aussi écrit sur la sortie standard du script.
+
+## Variables et secrets
+
+| Variable | Secret | Usage |
+|---|---|---|
+| `DOMESTIK_IMAGE` | non | dépôt de l'image dans Harbor |
+| `DOMESTIK_REGISTRY` | non | registre Harbor |
+| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (droit push) |
+| `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
+
+Le commit de l'image validée doit être dans le clone. Sur GitLab, le job force `GIT_DEPTH: "0"` (historique complet). Sur GitHub, le `checkout` est en profondeur 1 : le script récupère lui-même le commit avec `git fetch --depth=1 origin <sha>`, ce qui demande que le jeton de `checkout` reste utilisable (comportement par défaut).
+
+## Exemple GitLab
+
+```yaml gitlab
+stages: [deploy]
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/promote@1
+    inputs:
+      candidate_tag: 1.4.0-rc.3
+      release_tag: 1.4.0
+  - component: $CI_SERVER_FQDN/domestik/ci/deploy@1
+    inputs:
+      env: prod
+      tag: 1.4.0
+```
+
+## Exemple GitHub
+
+```yaml github
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      # Le rc validé porte le tag dev-<sha court 8> du commit qui a été testé.
+      - id: sha
+        run: echo "short=${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"
+      - id: promote
+        uses: domestik-io/domestik-ci/actions/promote@v1
+        with:
+          candidate_tag: dev-${{ steps.sha.outputs.short }}
+          release_tag: 1.4.0
+      - run: echo "digest ${{ steps.promote.outputs.digest }}"
+```
+
+## Surcharger
+
+Promouvoir seulement sur un tag de version :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/promote@1
+    inputs:
+      candidate_tag: 1.4.0-rc.3
+      release_tag: 1.4.0
+"domestik:promote":
+  rules:
+    - if: $CI_COMMIT_TAG
+```
+
+La vérification du code ne se désactive pas : sans elle, la release ne serait plus l'image validée. Pour promouvoir autrement, remplacer le job `domestik:promote` par ses propres commandes. Voir [le guide de surcharge](../guide-surcharge.md).
+
+## Compatibilité
+
+| Plateforme | Support | Notes |
+|---|---|---|
+| GitLab Domestik | oui | runner Domestik, sous gVisor |
+| GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
+| GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
+| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |

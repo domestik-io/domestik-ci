@@ -91,3 +91,35 @@ setup() {
   [ "$status" -eq 0 ]
   called "^executor .*--dockerfile=$WORK/docker/app.Dockerfile( |$)"
 }
+
+@test "build kaniko labels the image with the commit revision" {
+  touch Dockerfile
+  INPUT_REVISION=0123456789abcdef0123456789abcdef01234567 run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--label=org.opencontainers.image.revision=0123456789abcdef0123456789abcdef01234567( |$)"
+}
+
+@test "build buildpack passes the revision to Paketo through the platform env" {
+  stub_script creator 'for a; do case "$a" in
+    -platform=*) printf "BP_OCI_REVISION=%s\n" "$(cat "${a#-platform=}/env/BP_OCI_REVISION")" >>"$CALLS";;
+    -report=*) printf "[image]\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";;
+  esac; done'
+  INPUT_BUILD_ID=42 INPUT_REVISION=cafe0123 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_OCI_REVISION=cafe0123$"
+}
+
+@test "build without revision warns that promote cannot check the code" {
+  touch Dockerfile
+  run_script build
+  [ "$status" -eq 0 ]
+  not_called "--label="
+  contains "$stderr" 'promote'
+}
+
+@test "build rejects an invalid revision" {
+  touch Dockerfile
+  INPUT_REVISION='abc;rm' run_script build
+  [ "$status" -eq 1 ]
+  contains "$stderr" 'revision'
+}

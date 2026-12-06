@@ -19,4 +19,5 @@ runs:
         INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
         INPUT_STRATEGY: ${{ inputs.strategy }}
         INPUT_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        INPUT_REVISION: ${{ github.sha }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" build

@@ -104,8 +104,30 @@ image_of() {
   [ "$status" -ne 0 ]
 }
 
-@test "gh-run rejects an unknown component" {
+@test "gh-run runs promote and deploy in the alpine image with every DOMESTIK_* variable" {
+  export INPUT_ENV=dev DOMESTIK_REGISTRY_PASSWORD=s3cr3t DOMESTIK_CONFIG_TOKEN=t0k3n DOMESTIK_CONFIG_REPO=https://git.example.com/a/b.git DOMESTIK_IMAGE=r/p/i
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" promote
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_ALPINE_IMAGE) $RUN_SH/promote.sh$"
+  called " -e DOMESTIK_REGISTRY_PASSWORD "
+  : >"$CALLS"
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" deploy
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_ALPINE_IMAGE) $RUN_SH/deploy.sh$"
+  called " -e INPUT_ENV "
+  called " -e DOMESTIK_CONFIG_TOKEN "
+  called " -e DOMESTIK_CONFIG_REPO "
+  excludes "$(cat "$CALLS")" t0k3n
+}
+
+@test "gh-run copies the digest output of promote to GITHUB_OUTPUT" {
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" promote
+  [ "$status" -eq 0 ]
+  [ "$(cat "$GITHUB_OUTPUT")" = "digest=sha256:abc" ]
+}
+
+@test "gh-run rejects an unknown component" {
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" frobnicate
   [ "$status" -eq 1 ]
-  contains "$stderr" "deploy"
+  contains "$stderr" "frobnicate"
 }

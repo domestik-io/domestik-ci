@@ -26,6 +26,7 @@ spec:
     INPUT_DOCKERFILE: $[[ inputs.dockerfile ]]
     INPUT_STRATEGY: $[[ inputs.strategy ]]
     INPUT_BUILD_ID: $CI_PIPELINE_ID
+    INPUT_REVISION: $CI_COMMIT_SHA
     DOMESTIK_BUILD_IMAGE: "@@image CNB@@"
   rules:
     - if: $INPUT_STRATEGY == "dockerfile"
