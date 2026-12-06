@@ -84,11 +84,14 @@ while :; do
     log "déployé : $file -> $tag ($digest), branche $branch"
     exit 0
   fi
+  # Seule une course (la branche a avancé) justifie un nouvel essai ; un refus de hook ou de
+  # branche protégée (« [remote rejected] ») échoue tout de suite avec sa cause.
   case "$(cat "$work/err")" in
-    *rejected* | *non-fast-forward* | *"fetch first"*) ;;
+    *"[remote rejected]"*) die "push du repo de config refusé par le serveur : $(head -c 500 "$work/err")" ;;
+    *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
     *) die "push du repo de config refusé : $(head -c 500 "$work/err")" ;;
   esac
-  [ "$attempt" -lt 5 ] || die "push du repo de config refusé 5 fois (commits concurrents) : abandon"
+  [ "$attempt" -lt 5 ] || die "push du repo de config refusé 5 fois (commits concurrents) : abandon ($(head -c 500 "$work/err"))"
   log "push refusé, un autre pipeline a commité entre-temps (essai $attempt/5) : nouvel essai"
   sleep "$((delay * attempt))"
   attempt=$((attempt + 1))

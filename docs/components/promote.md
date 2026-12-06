@@ -6,7 +6,9 @@ Publie l'image validée (le dernier rc, ou la dernière image `dev-…`) sous so
 
 Avant la copie, le composant vérifie que le code n'a pas changé depuis l'image validée : `git diff --name-only <commit de l'image> HEAD` ne doit lister que `CHANGELOG.md` (la PR de release ne modifie que lui). Si un autre fichier diffère, le job **échoue** (« le code diffère de l'image validée »), avec la liste des fichiers : aucun tag de release n'est créé, rien n'est déployé. Il faut alors produire une nouvelle image candidate (un nouveau rc) depuis ce code.
 
-Le commit de l'image validée est lu dans son label `org.opencontainers.image.revision`, posé par [build](build.md). Une image construite sans ce label ne peut pas être promue sans l'entrée `candidate_commit`.
+Le commit de l'image validée est lu dans son label `org.opencontainers.image.revision`, posé par [build](build.md). Le label fait foi : l'entrée `candidate_commit` ne sert que pour une image sans label, et si elle contredit le label le job échoue en nommant les deux commits (une entrée mal câblée ne peut donc pas désactiver la vérification).
+
+Sur GitLab, `domestik:deploy` déclare `needs` sur `domestik:promote` (optionnel) : si promote échoue, le déploiement ne s'exécute pas. Un client qui surcharge `needs` de `domestik:deploy` pour la prod doit y garder `domestik:promote`.
 
 Cas sans effet : si le tag de release existe déjà et pointe sur la même image (pipeline relancé), le job réussit sans rien copier. S'il pointe sur une autre image, le job échoue : les tags de release sont immuables dans Harbor.
 
@@ -17,7 +19,7 @@ Cas sans effet : si le tag de release existe déjà et pointe sur la même image
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:promote`. |
 | `candidate_tag` | string | obligatoire | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. |
 | `release_tag` | string | obligatoire | Tag de release, par exemple `1.4.0`. |
-| `candidate_commit` | string | vide | Commit de l'image validée. Vide : label `org.opencontainers.image.revision` de l'image. À passer pour une image sans ce label. |
+| `candidate_commit` | string | vide | Commit de l'image validée, utilisé seulement si l'image n'a pas de label `org.opencontainers.image.revision`. Contredire le label fait échouer le job. |
 
 ## Sorties
 
@@ -51,8 +53,6 @@ include:
     inputs:
       env: prod
       tag: 1.4.0
-"domestik:deploy":
-  needs: ["domestik:promote"]
 ```
 
 ## Exemple GitHub

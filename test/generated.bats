@@ -53,3 +53,11 @@ extract() {
   [ "$status" -eq 1 ]
   contains "$stderr" "digest invalide"
 }
+
+@test "generated deploy component waits for promote and push when present" {
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs | length' "$ROOT/templates/deploy.yml")" = 2 ]
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[0].job' "$ROOT/templates/deploy.yml")" = domestik:promote ]
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[0].optional' "$ROOT/templates/deploy.yml")" = true ]
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[1].job' "$ROOT/templates/deploy.yml")" = domestik:push ]
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[1].optional' "$ROOT/templates/deploy.yml")" = true ]
+}

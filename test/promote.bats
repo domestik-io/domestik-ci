@@ -59,10 +59,32 @@ setup() {
   [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0")" = "$RC_DIGEST" ]
 }
 
-@test "promote compares to the candidate_commit input when given" {
+@test "promote fails when candidate_commit contradicts the image label" {
   echo 'v2' >src/app.js && git commit -qam 'feat: v2'
   INPUT_CANDIDATE_COMMIT=$(git rev-parse HEAD) run_script promote
+  [ "$status" -ne 0 ]
+  contains "$stderr" "contredit le label"
+  contains "$stderr" "$CANDIDATE"
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}
+
+@test "promote accepts candidate_commit equal to the image label, short or full" {
+  INPUT_CANDIDATE_COMMIT=$CANDIDATE run_script promote
   [ "$status" -eq 0 ]
+  crane delete "$DOMESTIK_IMAGE:1.0.0" >/dev/null 2>&1 || true
+  INPUT_RELEASE_TAG=1.0.1 INPUT_CANDIDATE_COMMIT=$(printf '%s' "$CANDIDATE" | cut -c1-8) run_script promote
+  [ "$status" -eq 0 ]
+}
+
+@test "promote uses candidate_commit when the image has no label" {
+  crane mutate --label foo=bar -t "$DOMESTIK_IMAGE:1.0.0-rc.2" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
+  INPUT_CANDIDATE_TAG=1.0.0-rc.2 INPUT_CANDIDATE_COMMIT=$CANDIDATE run_script promote
+  [ "$status" -eq 0 ]
+  echo 'v2' >src/app.js && git commit -qam 'feat: v2'
+  INPUT_RELEASE_TAG=1.0.2 INPUT_CANDIDATE_TAG=1.0.0-rc.2 INPUT_CANDIDATE_COMMIT=$CANDIDATE run_script promote
+  [ "$status" -ne 0 ]
+  contains "$stderr" "le code diffère"
 }
 
 @test "promote fails when the candidate image has no revision label" {

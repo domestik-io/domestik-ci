@@ -12,7 +12,7 @@ spec:
       description: Tag de release, par exemple 1.4.0.
     candidate_commit:
       default: ""
-      description: Commit de l'image validée ; vide pour son label org.opencontainers.image.revision.
+      description: Commit de l'image validée, utilisé seulement si l'image n'a pas de label org.opencontainers.image.revision (le label fait foi ; une valeur qui le contredit fait échouer le job).
 ---
 "domestik:promote":
   stage: $[[ inputs.stage ]]
@@ -35,8 +35,9 @@ spec:
       # Entrées :
       #   candidate_tag     tag de l'image validée (ex. 1.4.0-rc.3, dev-1234abcd), obligatoire
       #   release_tag       tag de release (ex. 1.4.0), obligatoire
-      #   candidate_commit  commit de l'image candidate ; défaut : son label org.opencontainers.image.revision
-      #                     (posé par le composant build)
+      #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
+      #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
+      #                     valeur qui le contredit fait échouer le composant.
       # Règle : git diff --name-only <commit candidat> HEAD ne doit contenir que CHANGELOG.md. Sinon le
       # composant échoue : on ne reconstruit jamais entre la validation et la prod.
       # Sortie : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST).
@@ -228,11 +229,20 @@ spec:
       digest="$(crane digest "$src" 2>"$work/err")" || die "image candidate introuvable : $src ($(head -c 300 "$work/err"))"
       valid_digest "$digest"
 
-      if [ -z "$commit" ]; then
-        crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "configuration de l'image $src illisible"
-        commit="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
-        [ -n "$commit" ] || die "l'image $src n'a pas de label org.opencontainers.image.revision (construite sans revision ?) : passer l'entrée candidate_commit"
+      # Le label de l'image fait foi : candidate_commit ne sert que si l'image n'en a pas, et ne peut
+      # jamais le contredire (sinon une entrée mal câblée désactiverait la vérification du code).
+      crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "configuration de l'image $src illisible"
+      label="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
+      if [ -n "$label" ] && [ -n "$commit" ]; then
+        # Égaux si l'un est le préfixe de l'autre (SHA court ou complet).
+        _n="${#label}"
+        if [ "${#commit}" -lt "$_n" ]; then _n="${#commit}"; fi
+        _a="$(printf '%s' "$label" | cut -c "1-$_n")"
+        _b="$(printf '%s' "$commit" | cut -c "1-$_n")"
+        [ "$_a" = "$_b" ] || die "candidate_commit ($commit) contredit le label org.opencontainers.image.revision de l'image $src ($label) : le label fait foi, retirer l'entrée candidate_commit"
       fi
+      if [ -n "$label" ]; then commit="$label"; fi
+      [ -n "$commit" ] || die "l'image $src n'a pas de label org.opencontainers.image.revision (construite sans revision ?) : passer l'entrée candidate_commit"
       case "$commit" in
         *[!0-9a-f]* | '') die "commit candidat invalide : $commit" ;;
       esac

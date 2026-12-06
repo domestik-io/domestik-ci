@@ -83,7 +83,19 @@ exec '$REAL_GIT' \"\$@\""
   DOMESTIK_DEPLOY_RETRY_DELAY=0 run_script deploy
   [ "$status" -eq 1 ]
   [ "$(grep -c 'push' "$CALLS")" -eq 5 ]
+  contains "$stderr" "fetch first"
   [ "$(commits | head -n 1)" = init ]
+}
+
+@test "deploy does not retry a server-side refusal (hook, protected branch)" {
+  stub_script git "case \" \$* \" in
+  *' push '*) echo ' ! [remote rejected] main -> main (pre-receive hook declined)' >&2; exit 1 ;;
+esac
+exec '$REAL_GIT' \"\$@\""
+  run_script deploy
+  [ "$status" -eq 1 ]
+  [ "$(grep -c 'push' "$CALLS")" -eq 1 ]
+  contains "$stderr" "pre-receive hook declined"
 }
 
 @test "deploy does not retry a push refused for another reason" {

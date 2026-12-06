@@ -6,12 +6,14 @@ Déploie une image en commitant `envs/<env>/image.yaml` dans le repo de config :
 
 Le composant **ne touche jamais un autre fichier** du repo de config (ni `values.domestik.yaml`, ni `values.override.yaml`). Les commentaires et l'ordre des clés d'un `image.yaml` existant sont conservés.
 
+Sur GitLab, le job déclare `needs` sur `domestik:promote` et `domestik:push`, tous deux optionnels (ignorés s'ils sont absents du pipeline), sans stage de plus : quand promote est présent, deploy l'attend et ne s'exécute pas s'il échoue (code différent de l'image validée), et le digest de `DOMESTIK_DIGEST` est celui de ce job. Un client qui surcharge `needs` doit garder `domestik:promote` pour la prod. Sur GitHub, c'est à `needs:` du job de le garantir.
+
 Cas sans commit, qui réussissent (code 0) :
 
 - le dossier `envs/<env>/` n'existe pas dans le repo de config (pas d'environnement `staging`, par exemple) : un message l'explique ;
 - `image.yaml` contient déjà ce tag et ce digest.
 
-Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le push est refusé parce que la branche a avancé (`rejected`, `non-fast-forward`, `fetch first`), le composant repart de la branche à jour, réécrit `image.yaml` et recommence, 5 essais au plus : aucun commit n'est perdu. Toute autre erreur de push échoue tout de suite. Sur GitLab, un `resource_group` par environnement sérialise en plus les déploiements d'un même environnement.
+Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le push est refusé parce que la branche a avancé (`rejected`, `non-fast-forward`, `fetch first`), le composant repart de la branche à jour, réécrit `image.yaml` et recommence, 5 essais au plus : aucun commit n'est perdu. Toute autre erreur de push échoue tout de suite avec sa cause, notamment un refus du serveur (`[remote rejected]` : hook, branche protégée, jeton en lecture seule). Sur GitLab, un `resource_group` par environnement sérialise en plus les déploiements d'un même environnement.
 
 ## Entrées
 
@@ -49,7 +51,6 @@ include:
       env: dev
       stage: deploy
 "domestik:deploy":
-  needs: ["domestik:push"]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 ```

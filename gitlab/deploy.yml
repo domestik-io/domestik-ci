@@ -21,6 +21,13 @@ spec:
     entrypoint: [""]
   # Un déploiement à la fois par environnement ; deploy réessaie aussi si un autre pipeline commite.
   resource_group: domestik-deploy-$[[ inputs.env ]]
+  # Attend promote (s'il est dans le pipeline : un code qui diffère de l'image validée bloque le
+  # déploiement) et push (digest dotenv) ; ignorés s'ils sont absents. Pas de stage de plus.
+  needs:
+    - job: "domestik:promote"
+      optional: true
+    - job: "domestik:push"
+      optional: true
   variables:
     INPUT_ENV: $[[ inputs.env ]]
     INPUT_TAG: $[[ inputs.tag ]]
