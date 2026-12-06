@@ -1,0 +1,316 @@
+# Source du composant de flow Simple (voir tools/gentemplates) : le pipeline complet du client,
+# assemblé à partir des composants unitaires selon le tableau 7.1 de la spec (Simple).
+#
+#   push d'une branche (hors main)  branch-rules, lint, test, build de contrôle (sans push)
+#   MR -> main                      branch-rules, lint, test, build, push build-<pipeline>, scan
+#   MR de release domestik/release  branch-rules (la MR ne change que CHANGELOG.md)
+#   merge de travail sur main       branch-rules, test, build, push dev-<sha>, scan, deploy-dev,
+#                                   changelog (ouvre ou met à jour la MR de release)
+#   merge de la MR de release       branch-rules, release-tag (version de CHANGELOG.md), promote
+#                                   (image dev du commit précédent), deploy-prod
+#   toujours                        domestik / status (dernier stage)
+#
+# Merge de release : message de commit qui contient « domestik/release » (merge commit) ou
+# « chore(release): » (squash, fast-forward). push et promote ne sont jamais dans le même
+# pipeline ; les deploy attendent test et scan. Noms de jobs stables (domestik:test…).
+spec:
+  description: "Pipeline Simple complet : branches, MR vers main, main, MR de release tenue par changelog, avec les composants du catalogue. Documentation : docs/components/flow-simple.md"
+  inputs:
+    stack:
+      default: auto
+      options: [auto, node, python, php, go]
+      description: "Stack du dépôt ; auto la détecte (go.mod, composer.json, requirements.txt ou pyproject.toml, package.json)."
+    prod_approval:
+      default: auto
+      options: [auto, manual]
+      description: "manual : le déploiement en prod (domestik:deploy-prod) attend un clic dans le pipeline de main."
+---
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Les tags vx.y.z sont créés par release-tag : pas de pipeline de tag.
+    - if: $CI_COMMIT_TAG
+      when: never
+    # La branche de release n'a que son pipeline de MR.
+    - if: $CI_COMMIT_BRANCH == "domestik/release"
+      when: never
+    # Une branche avec une MR ouverte : seul le pipeline de MR tourne (il fait tout ce que fait
+    # celui de la branche, et plus).
+    - if: $CI_COMMIT_BRANCH != "main" && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+"domestik:branch-rules":
+  stage: .pre
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_FLOW: simple
+    INPUT_BRANCH: $CI_COMMIT_BRANCH$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
+    INPUT_TARGET: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    GIT_STRATEGY: none
+  script:
+    - "@@script branch-rules@@"
+
+"domestik:lint":
+  stage: test
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release" || $CI_COMMIT_BRANCH == "main"
+      when: never
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script lint@@"
+
+"domestik:test":
+  stage: test
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+      when: never
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script test@@"
+
+"domestik:build":
+  stage: build
+  image:
+    name: $DOMESTIK_BUILD_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_BUILD_ID: $CI_PIPELINE_ID
+    INPUT_REVISION: $CI_COMMIT_SHA
+    DOMESTIK_BUILD_IMAGE: "@@image CNB@@"
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+      when: never
+    - exists: [Dockerfile]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - when: on_success
+  script:
+    - "@@script build@@"
+  artifacts:
+    paths: [image.tar, image.ref]
+    expire_in: 1 day
+
+# MR : tag temporaire build-<pipeline> (scan Harbor, nettoyé par la rétention) ; merge de travail
+# sur main : dev-<sha court>, le candidat que promote publiera au merge de la MR de release.
+"domestik:push":
+  stage: build
+  image:
+    name: "@@image CRANE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:build"
+      artifacts: true
+  variables:
+    DOMESTIK_OUTPUT: push.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        INPUT_TAG: build-$CI_PIPELINE_ID
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+      variables:
+        INPUT_TAG: dev-$CI_COMMIT_SHORT_SHA
+  script:
+    - "@@script push@@"
+  artifacts:
+    reports:
+      dotenv: push.env
+
+"domestik:scan":
+  stage: test
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:push"
+      artifacts: true
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+  script:
+    - "@@script scan@@"
+
+"domestik:deploy-dev":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  resource_group: domestik-deploy-dev
+  needs:
+    - job: "domestik:test"
+    - job: "domestik:scan"
+    - job: "domestik:push"
+      artifacts: true
+  variables:
+    INPUT_ENV: dev
+    INPUT_REVISION: $CI_COMMIT_SHA
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+  script:
+    - "@@script deploy@@"
+
+"domestik:changelog":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  # La MR de release ne s'ouvre que si main est testé, scanné et déployé en dev.
+  needs:
+    - job: "domestik:deploy-dev"
+      artifacts: false
+  variables:
+    INPUT_MODE: simple
+    INPUT_BRANCH: $CI_COMMIT_BRANCH
+    INPUT_TARGET: main
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+  script:
+    - "@@script changelog@@"
+
+"domestik:release-tag":
+  stage: build
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: simple
+    INPUT_SHA: $CI_COMMIT_SHA
+    DOMESTIK_OUTPUT: release-tag.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+  script:
+    - "@@script release-tag@@"
+  artifacts:
+    reports:
+      dotenv: release-tag.env
+
+# Candidat : dev-<sha court> du premier parent (dernier merge de travail, l'image validée en dev) ;
+# version : DOMESTIK_VERSION (release-tag).
+"domestik:promote":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:release-tag"
+      artifacts: true
+  variables:
+    INPUT_CANDIDATE_FROM: parent
+    GIT_DEPTH: "0"
+    DOMESTIK_OUTPUT: promote.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /domestik\/release|chore\(release\): /'
+  script:
+    - "@@script promote@@"
+  artifacts:
+    reports:
+      dotenv: promote.env
+
+"domestik:deploy-prod":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  resource_group: domestik-deploy-prod
+  needs:
+    - job: "domestik:promote"
+      artifacts: true
+  variables:
+    INPUT_ENV: prod
+    INPUT_REVISION: $CI_COMMIT_SHA
+    GIT_DEPTH: "0"
+    DOMESTIK_PROD_APPROVAL: $[[ inputs.prod_approval ]]
+  rules:
+    - if: '$CI_COMMIT_BRANCH != "main" || $CI_COMMIT_MESSAGE !~ /domestik\/release|chore\(release\): /'
+      when: never
+    - if: $DOMESTIK_PROD_APPROVAL == "manual"
+      when: manual
+      allow_failure: false
+    - when: on_success
+  script:
+    - "@@script deploy@@"
+
+"domestik / status":
+  stage: .post
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "[domestik] every job of the pipeline succeeded"

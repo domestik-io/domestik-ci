@@ -17,8 +17,9 @@ Cas sans effet : si le tag de release existe déjà et pointe sur la même image
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:promote`. |
-| `candidate_tag` | string | obligatoire | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. |
-| `release_tag` | string | obligatoire | Tag de release, par exemple `1.4.0`. |
+| `candidate_tag` | string | vide | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. Obligatoire sans `candidate_from`. |
+| `candidate_from` | string | vide | Calcul du candidat à la place de `candidate_tag` (les deux ensemble sont refusés). `rc` : le plus grand `<release_tag>-rc.<n>` du registre (`crane ls`, tri numérique sur `n`), le dernier rc de la branche `release/x.y.z` ou `hotfix/x.y.z` (Gitflow). `parent` : `dev-<8 premiers caractères du premier parent de HEAD>`, l'image du dernier merge de travail sur `main`, avant le merge de la MR de release qui ne change que `CHANGELOG.md` (Simple). |
+| `release_tag` | string | GitLab : `DOMESTIK_VERSION` de `release-tag` ; GitHub : obligatoire | Tag de release, par exemple `1.4.0`. |
 | `candidate_commit` | string | vide | Commit de l'image validée, utilisé seulement si l'image n'a pas de label `org.opencontainers.image.revision`. Contredire le label fait échouer le job. |
 
 ## Sorties
@@ -26,6 +27,7 @@ Cas sans effet : si le tag de release existe déjà et pointe sur la même image
 | Sortie | GitLab | GitHub |
 |---|---|---|
 | digest (`sha256:…`) | variable `DOMESTIK_DIGEST` (artifact dotenv `promote.env`), visible des jobs qui ont `needs: domestik:promote` | `steps.<id>.outputs.digest` |
+| tag de release (l'entrée `release_tag`) | variable `DOMESTIK_TAG` (même artifact), tag par défaut de `deploy` | `steps.<id>.outputs.tag` |
 
 Le digest est aussi écrit sur la sortie standard du script.
 
@@ -72,7 +74,7 @@ jobs:
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
-      # Le rc validé porte le tag dev-<sha court 8> du commit qui a été testé.
+      # Flow Simple : l'image validée porte le tag dev-<sha court 8> du commit testé.
       - id: sha
         run: echo "short=${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"
       - id: promote

@@ -23,7 +23,7 @@ Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:deploy`. |
 | `env` | string | obligatoire | Environnement : dossier `envs/<env>/` du repo de config (minuscules, chiffres, tirets). |
-| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. |
+| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
 | `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire | Digest (`sha256:…`) de l'image déployée. |
 
 ## Sorties

@@ -175,6 +175,13 @@ exec '$REAL_GIT' \"\$@\""
   [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "sha256:$(printf '%064d' 2)" ]
 }
 
+@test "deploy uses DOMESTIK_TAG as the default tag" {
+  unset INPUT_TAG
+  DOMESTIK_TAG=1.4.0 run_script deploy
+  [ "$status" -eq 0 ]
+  [ "$(config_file envs/dev/image.yaml | yq .image.tag)" = 1.4.0 ]
+}
+
 @test "deploy rejects an invalid env, tag or digest" {
   INPUT_ENV='../x' run_script deploy
   [ "$status" -eq 1 ]

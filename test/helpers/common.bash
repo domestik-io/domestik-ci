@@ -105,3 +105,37 @@ git_identity() {
   export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
   printf '[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
 }
+
+# fake_api : installe le faux curl (test/helpers/fake_curl.sh, API GitLab simulée) dans les stubs.
+# Réponses posées avec api_response ; sans réponse, 404.
+fake_api() {
+  export FAKE_API="$BATS_TEST_TMPDIR/api"
+  mkdir -p "$FAKE_API"
+  cp "$BATS_TEST_DIRNAME/helpers/fake_curl.sh" "$STUBS/curl"
+  chmod +x "$STUBS/curl"
+}
+
+# api_response MÉTHODE CHEMIN CODE [CORPS] : réponse du faux curl pour MÉTHODE sur CHEMIN (chemin
+# de l'URL, sans la requête), par exemple : api_response GET /api/v4/projects/42/merge_requests 200 '[]'
+api_response() {
+  printf '%s\n%s\n' "$3" "${4:-{\}}" >"$FAKE_API/$1 $(printf '%s' "$2" | tr '/' '_')"
+}
+
+# client_repo : dépôt du client dans $WORK (branche main, un commit initial), avec un dépôt nu
+# $ORIGIN comme origin. Exporte ORIGIN.
+client_repo() {
+  git_identity
+  export ORIGIN="$BATS_TEST_TMPDIR/origin.git"
+  git init -q --bare "$ORIGIN"
+  git init -q .
+  git remote add origin "$ORIGIN"
+  echo 'app' >app.txt
+  git add app.txt
+  git commit -qm 'chore: initial commit'
+  git push -q origin HEAD:refs/heads/main
+}
+
+# commit MESSAGE : commit vide avec ce message (le contenu n'importe pas au changelog).
+commit() {
+  git commit -q --allow-empty -m "$1"
+}

@@ -6,9 +6,14 @@ spec:
       default: deploy
       description: Stage du job domestik:promote.
     candidate_tag:
-      description: Tag de l'image validée (dernier rc, ou dernière image dev).
+      default: ""
+      description: Tag de l'image validée (dernier rc, ou dernière image dev) ; vide avec candidate_from.
+    candidate_from:
+      default: ""
+      description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
     release_tag:
-      description: Tag de release, par exemple 1.4.0.
+      default: ""
+      description: Tag de release, par exemple 1.4.0 ; vide pour DOMESTIK_VERSION, publié par domestik:release-tag.
     candidate_commit:
       default: ""
       description: Commit de l'image validée, utilisé seulement si l'image n'a pas de label org.opencontainers.image.revision (le label fait foi ; une valeur qui le contredit fait échouer le job).
@@ -20,6 +25,7 @@ spec:
     entrypoint: [""]
   variables:
     INPUT_CANDIDATE_TAG: $[[ inputs.candidate_tag ]]
+    INPUT_CANDIDATE_FROM: $[[ inputs.candidate_from ]]
     INPUT_RELEASE_TAG: $[[ inputs.release_tag ]]
     INPUT_CANDIDATE_COMMIT: $[[ inputs.candidate_commit ]]
     # Historique complet : le commit de l'image validée doit être dans le clone pour le git diff.

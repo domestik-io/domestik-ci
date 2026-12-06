@@ -1,7 +1,8 @@
 # Contrôles du catalogue domestik-ci : les mêmes en local et dans la CI (.github/workflows/ci.yaml).
 # Outils : go, shellcheck, bats (bats-core >= 1.5), actionlint, check-jsonschema, crane, jq, yq,
-# python3 (faux Harbor des tests de scan).
-#   brew install shellcheck bats-core actionlint check-jsonschema crane jq yq
+# python3 (faux Harbor des tests de scan, golden des flows GitHub), git-cliff (tests de changelog),
+# node/npx (gitlab-ci-local, golden des flows GitLab).
+#   brew install shellcheck bats-core actionlint check-jsonschema crane jq yq git-cliff node
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -13,7 +14,7 @@ export GOWORK := off
 # Documents extraits par doccheck (vidés et réécrits à chaque passage), ignorés par git.
 LINT_DIR := .lint
 
-.PHONY: help check generate check-generated shellcheck bats bats-lint test doccheck lint-gitlab lint-github
+.PHONY: help check generate golden check-generated shellcheck bats bats-lint test doccheck lint-gitlab lint-github
 
 help: ## Liste les cibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -22,6 +23,9 @@ check: check-generated shellcheck bats test doccheck lint-gitlab lint-github ## 
 
 generate: ## Régénère les composants GitLab (templates/) depuis gitlab/, scripts/ et images.env
 	go run ./tools/gentemplates .
+
+golden: generate ## Réécrit les golden des flows (test/flows/*.txt) après un changement voulu des flows
+	UPDATE_GOLDEN=1 bats test/flows.bats
 
 check-generated: ## Échoue si templates/ n'est pas à jour (make generate oublié)
 	go run ./tools/gentemplates -check .

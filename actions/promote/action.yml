@@ -2,8 +2,11 @@ name: domestik promote
 description: "Publie l'image validée sous le tag de release, par digest et sans reconstruire, si le code n'a pas changé (hors CHANGELOG.md). Documentation : docs/components/promote.md"
 inputs:
   candidate_tag:
-    description: Tag de l'image validée (dernier rc, ou dernière image dev).
-    required: true
+    description: Tag de l'image validée (dernier rc, ou dernière image dev) ; vide avec candidate_from.
+    default: ""
+  candidate_from:
+    description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
+    default: ""
   release_tag:
     description: Tag de release, par exemple 1.4.0.
     required: true
@@ -14,6 +17,9 @@ outputs:
   digest:
     description: Digest (sha256:…) de l'image promue.
     value: ${{ steps.promote.outputs.digest }}
+  tag:
+    description: Tag de release publié (l'entrée release_tag).
+    value: ${{ steps.promote.outputs.tag }}
 runs:
   using: composite
   steps:
@@ -21,6 +27,7 @@ runs:
       shell: sh
       env:
         INPUT_CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        INPUT_CANDIDATE_FROM: ${{ inputs.candidate_from }}
         INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         INPUT_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" promote

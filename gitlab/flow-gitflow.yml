@@ -1,0 +1,327 @@
+# Source du composant de flow Gitflow (voir tools/gentemplates) : le pipeline complet du client,
+# assemblé à partir des composants unitaires selon le tableau 7.1 de la spec (Gitflow).
+#
+#   push feature/*            branch-rules, lint, test, build de contrôle (sans push)
+#   MR                        branch-rules, lint, test, build, push build-<pipeline>, scan
+#   push develop              branch-rules, test, build, push dev-<sha>, scan, deploy-dev
+#   push release/*, hotfix/*  branch-rules, test, build, push x.y.z-rc.<iid>, scan, deploy-staging,
+#                             changelog (CHANGELOG.md de la branche)
+#   push main (merge)         branch-rules, release-tag, promote (dernier rc), deploy-prod
+#   toujours                  domestik / status (dernier stage)
+#
+# push et promote ne sont jamais dans le même pipeline (un seul DOMESTIK_DIGEST). Les deploy
+# attendent test et scan (needs explicites). Les jobs gardent les noms des composants unitaires
+# (domestik:test…) : le client les surcharge par leur nom.
+spec:
+  description: "Pipeline Gitflow complet : feature/*, develop, release/*, hotfix/*, main, avec les composants du catalogue. Documentation : docs/components/flow-gitflow.md"
+  inputs:
+    stack:
+      default: auto
+      options: [auto, node, python, php, go]
+      description: "Stack du dépôt ; auto la détecte (go.mod, composer.json, requirements.txt ou pyproject.toml, package.json)."
+    prod_approval:
+      default: auto
+      options: [auto, manual]
+      description: "manual : le déploiement en prod (domestik:deploy-prod) attend un clic dans le pipeline de main."
+---
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Les tags vx.y.z sont créés par release-tag : pas de pipeline de tag.
+    - if: $CI_COMMIT_TAG
+      when: never
+    # Une feature avec une MR ouverte : seul le pipeline de MR tourne (il fait tout ce que fait
+    # celui de la branche, et plus).
+    - if: $CI_COMMIT_BRANCH =~ /^feature\// && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+"domestik:branch-rules":
+  stage: .pre
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_FLOW: gitflow
+    INPUT_BRANCH: $CI_COMMIT_BRANCH$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
+    INPUT_TARGET: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    GIT_STRATEGY: none
+  script:
+    - "@@script branch-rules@@"
+
+"domestik:lint":
+  stage: test
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^feature\//
+      when: never
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script lint@@"
+
+"domestik:test":
+  stage: test
+  image:
+    name: $DOMESTIK_STACK_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
+      when: never
+    - if: $INPUT_STACK == "go"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - if: $INPUT_STACK == "php"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - if: $INPUT_STACK == "python"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - if: $INPUT_STACK == "node"
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - exists: [go.mod]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image GO@@"
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PHP@@"
+    - exists: [requirements.txt, pyproject.toml]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
+    - exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "@@image NODE@@"
+    - when: on_success
+  script:
+    - "@@script test@@"
+
+"domestik:build":
+  stage: build
+  image:
+    name: $DOMESTIK_BUILD_IMAGE
+    entrypoint: [""]
+  variables:
+    INPUT_BUILD_ID: $CI_PIPELINE_ID
+    INPUT_REVISION: $CI_COMMIT_SHA
+    DOMESTIK_BUILD_IMAGE: "@@image CNB@@"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
+      when: never
+    - exists: [Dockerfile]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - when: on_success
+  script:
+    - "@@script build@@"
+  artifacts:
+    paths: [image.tar, image.ref]
+    expire_in: 1 day
+
+# MR : tag temporaire build-<pipeline> (scan Harbor, nettoyé par la rétention) ; develop :
+# dev-<sha court> ; release/hotfix : x.y.z-rc.<n>, n = numéro du pipeline dans le projet.
+"domestik:push":
+  stage: build
+  image:
+    name: "@@image CRANE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:build"
+      artifacts: true
+  variables:
+    DOMESTIK_OUTPUT: push.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        INPUT_TAG: build-$CI_PIPELINE_ID
+    - if: $CI_COMMIT_BRANCH == "develop"
+      variables:
+        INPUT_TAG: dev-$CI_COMMIT_SHORT_SHA
+    - if: $CI_COMMIT_BRANCH =~ /^(release|hotfix)\//
+      variables:
+        DOMESTIK_RC: "true"
+  script:
+    - 'if [ "${DOMESTIK_RC:-}" = true ]; then INPUT_TAG="${CI_COMMIT_BRANCH#*/}-rc.${CI_PIPELINE_IID}"; export INPUT_TAG; fi'
+    - "@@script push@@"
+  artifacts:
+    reports:
+      dotenv: push.env
+
+"domestik:scan":
+  stage: test
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:push"
+      artifacts: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH =~ /^(release|hotfix)\//
+  script:
+    - "@@script scan@@"
+
+"domestik:deploy-dev":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  resource_group: domestik-deploy-dev
+  needs:
+    - job: "domestik:test"
+    - job: "domestik:scan"
+    - job: "domestik:push"
+      artifacts: true
+  variables:
+    INPUT_ENV: dev
+    INPUT_REVISION: $CI_COMMIT_SHA
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+  script:
+    - "@@script deploy@@"
+
+# Sans env staging dans le repo de config, deploy ne fait rien (code 0) : ajouter l'env plus tard
+# ne demande aucun changement de ce fichier.
+"domestik:deploy-staging":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  resource_group: domestik-deploy-staging
+  needs:
+    - job: "domestik:test"
+    - job: "domestik:scan"
+    - job: "domestik:push"
+      artifacts: true
+  variables:
+    INPUT_ENV: staging
+    INPUT_REVISION: $CI_COMMIT_SHA
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(release|hotfix)\//
+  script:
+    - "@@script deploy@@"
+
+"domestik:changelog":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:test"
+  variables:
+    INPUT_MODE: gitflow
+    INPUT_BRANCH: $CI_COMMIT_BRANCH
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(release|hotfix)\//
+  script:
+    - "@@script changelog@@"
+
+"domestik:release-tag":
+  stage: build
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: gitflow
+    INPUT_SHA: $CI_COMMIT_SHA
+    DOMESTIK_OUTPUT: release-tag.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - "@@script release-tag@@"
+  artifacts:
+    reports:
+      dotenv: release-tag.env
+
+# Candidat : le plus grand x.y.z-rc.<n> du registre ; version : DOMESTIK_VERSION (release-tag).
+"domestik:promote":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  needs:
+    - job: "domestik:release-tag"
+      artifacts: true
+  variables:
+    INPUT_CANDIDATE_FROM: rc
+    GIT_DEPTH: "0"
+    DOMESTIK_OUTPUT: promote.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - "@@script promote@@"
+  artifacts:
+    reports:
+      dotenv: promote.env
+
+"domestik:deploy-prod":
+  stage: deploy
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  resource_group: domestik-deploy-prod
+  needs:
+    - job: "domestik:promote"
+      artifacts: true
+  variables:
+    INPUT_ENV: prod
+    INPUT_REVISION: $CI_COMMIT_SHA
+    GIT_DEPTH: "0"
+    DOMESTIK_PROD_APPROVAL: $[[ inputs.prod_approval ]]
+  rules:
+    - if: $CI_COMMIT_BRANCH != "main"
+      when: never
+    - if: $DOMESTIK_PROD_APPROVAL == "manual"
+      when: manual
+      allow_failure: false
+    - when: on_success
+  script:
+    - "@@script deploy@@"
+
+"domestik / status":
+  stage: .post
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "[domestik] every job of the pipeline succeeded"

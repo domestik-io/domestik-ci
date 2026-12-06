@@ -7,9 +7,14 @@ spec:
       default: deploy
       description: Stage du job domestik:promote.
     candidate_tag:
-      description: Tag de l'image validée (dernier rc, ou dernière image dev).
+      default: ""
+      description: Tag de l'image validée (dernier rc, ou dernière image dev) ; vide avec candidate_from.
+    candidate_from:
+      default: ""
+      description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
     release_tag:
-      description: Tag de release, par exemple 1.4.0.
+      default: ""
+      description: Tag de release, par exemple 1.4.0 ; vide pour DOMESTIK_VERSION, publié par domestik:release-tag.
     candidate_commit:
       default: ""
       description: Commit de l'image validée, utilisé seulement si l'image n'a pas de label org.opencontainers.image.revision (le label fait foi ; une valeur qui le contredit fait échouer le job).
@@ -21,6 +26,7 @@ spec:
     entrypoint: [""]
   variables:
     INPUT_CANDIDATE_TAG: $[[ inputs.candidate_tag ]]
+    INPUT_CANDIDATE_FROM: $[[ inputs.candidate_from ]]
     INPUT_RELEASE_TAG: $[[ inputs.release_tag ]]
     INPUT_CANDIDATE_COMMIT: $[[ inputs.candidate_commit ]]
     # Historique complet : le commit de l'image validée doit être dans le clone pour le git diff.
@@ -33,14 +39,23 @@ spec:
       # release, par digest et sans reconstruire, après avoir vérifié que le code n'a pas changé.
       #
       # Entrées :
-      #   candidate_tag     tag de l'image validée (ex. 1.4.0-rc.3, dev-1234abcd), obligatoire
-      #   release_tag       tag de release (ex. 1.4.0), obligatoire
+      #   candidate_tag     tag de l'image validée (ex. 1.4.0-rc.3, dev-1234abcd) ; obligatoire sans
+      #                     candidate_from
+      #   candidate_from    calcul du candidat, au lieu de candidate_tag (flows) :
+      #                       rc      le plus grand <release_tag>-rc.<n> du registre (tri numérique sur n,
+      #                               crane ls) : le dernier rc de la branche release/hotfix (Gitflow)
+      #                       parent  dev-<8 premiers caractères du premier parent de HEAD> : l'image du
+      #                               dernier merge de travail sur main, avant le merge de la MR de
+      #                               release qui ne change que CHANGELOG.md (Simple)
+      #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
+      #                     release-tag), obligatoire
       #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
       #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
       #                     valeur qui le contredit fait échouer le composant.
       # Règle : git diff --name-only <commit candidat> HEAD ne doit contenir que CHANGELOG.md. Sinon le
       # composant échoue : on ne reconstruit jamais entre la validation et la prod.
-      # Sortie : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST).
+      # Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
+      # tag de release dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
       # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD.
       # Outils : crane, git (installés avec apk s'ils manquent, dans l'image alpine du job).
       # --- scripts/lib.sh ---
@@ -190,18 +205,22 @@ spec:
         esac
       }
 
-      # ensure_pkgs COMMANDE… : installe avec apk (image alpine des jobs) les commandes absentes, du
-      # même nom que leur paquet ; ne fait rien hors alpine. need_cmd vérifie ensuite.
+      # ensure_pkgs COMMANDE[:PAQUET]… : installe avec apk (image alpine des jobs) les commandes
+      # absentes ; PAQUET vaut COMMANDE s'il est omis (gh:github-cli). Ne fait rien hors alpine.
+      # need_cmd vérifie ensuite.
       ensure_pkgs() {
         _missing=
-        for _cmd in "$@"; do
-          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
+        _cmds=
+        for _spec in "$@"; do
+          _cmd="${_spec%%:*}"
+          _cmds="$_cmds $_cmd"
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing ${_spec#*:}"
         done
         if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
           log "installing$_missing (apk)"
           apk add --no-cache --quiet $_missing >&2
         fi
-        need_cmd "$@"
+        need_cmd $_cmds
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -216,20 +235,124 @@ spec:
       trust_cwd() {
         git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
       }
+
+      # ci_platform : plateforme du job, gitlab ou github. DOMESTIK_PLATFORM l'impose (les actions
+      # GitHub la posent : gh-run.sh ne transmet pas les variables GITHUB_* au conteneur) ; sinon
+      # GITLAB_CI ou GITHUB_ACTIONS.
+      ci_platform() {
+        if [ -n "${DOMESTIK_PLATFORM:-}" ]; then
+          case "$DOMESTIK_PLATFORM" in
+            gitlab | github) echo "$DOMESTIK_PLATFORM" ;;
+            *) die "unknown DOMESTIK_PLATFORM: $DOMESTIK_PLATFORM (gitlab or github)" ;;
+          esac
+        elif [ -n "${GITLAB_CI:-}" ]; then
+          echo gitlab
+        elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+          echo github
+        else
+          die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
+      valid_version() {
+        case "$1" in
+          *.*.*.*) die "invalid version: $1 (x.y.z expected)" ;;
+          *.*.*) ;;
+          *) die "invalid version: $1 (x.y.z expected)" ;;
+        esac
+        _r="${1#*.}"
+        for _part in "${1%%.*}" "${_r%%.*}" "${_r#*.}"; do
+          case "$_part" in
+            '' | *[!0-9]* | 0?*) die "invalid version: $1 (x.y.z expected)" ;;
+          esac
+        done
+      }
+
+      # release_auth DIR : prépare les appels authentifiés avec DOMESTIK_RELEASE_TOKEN (secret).
+      #   GitLab : DIR/curl.cfg (0600), en-tête PRIVATE-TOKEN lu par curl -K ; le jeton n'est jamais
+      #            sur une ligne de commande ;
+      #   GitHub : GH_TOKEN exporté pour gh, GH_HOST si INPUT_SERVER_URL n'est pas github.com.
+      release_auth() {
+        need_env DOMESTIK_RELEASE_TOKEN
+        case "$(ci_platform)" in
+          gitlab)
+            need_env CI_API_V4_URL CI_PROJECT_ID
+            mkdir -p "$1"
+            (
+              umask 077
+              printf 'header = "PRIVATE-TOKEN: %s"\n' "$DOMESTIK_RELEASE_TOKEN" >"$1/curl.cfg"
+            )
+            ;;
+          github)
+            GH_TOKEN="$DOMESTIK_RELEASE_TOKEN"
+            export GH_TOKEN
+            _host="$(printf '%s' "${INPUT_SERVER_URL:-https://github.com}" | sed 's|^[a-z]*://||; s|[:/].*||')"
+            if [ "$_host" != github.com ]; then
+              GH_HOST="$_host"
+              export GH_HOST
+            fi
+            ;;
+        esac
+      }
+
+      # gitlab_api DIR MÉTHODE CHEMIN [FICHIER_JSON] : appel de l'API GitLab du projet
+      # ($CI_API_V4_URL/projects/$CI_PROJECT_ID/CHEMIN) avec DIR/curl.cfg (release_auth). Corps de la
+      # réponse dans DIR/body, code HTTP sur stdout (000 si curl échoue).
+      gitlab_api() {
+        set -- "$1" "$2" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/$3" "${4:-}"
+        if [ -n "$4" ]; then
+          curl -sS -K "$1/curl.cfg" -X "$2" -H 'Content-Type: application/json' --data "@$4" \
+            -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        else
+          curl -sS -K "$1/curl.cfg" -X "$2" -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        fi
+      }
       # --- fin de scripts/lib.sh ---
 
       need_env DOMESTIK_IMAGE
-      candidate_tag="$(input candidate_tag)"
-      release_tag="$(input release_tag)"
+      candidate_tag="$(input candidate_tag "")"
+      candidate_from="$(input candidate_from "")"
+      release_tag="$(input release_tag "${DOMESTIK_VERSION:-}")"
       commit="$(input candidate_commit "")"
-      valid_tag "$candidate_tag"
       valid_tag "$release_tag"
+      case "$candidate_from:$candidate_tag" in
+        :) die "input candidate_tag or candidate_from is required" ;;
+        ?*:?*) die "set candidate_tag or candidate_from, not both" ;;
+        rc:* | parent:* | :*) ;;
+        *) die "unknown candidate_from: $candidate_from (rc or parent)" ;;
+      esac
+      if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
       ensure_pkgs crane git
 
       work="$(mktemp -d)"
       trap 'rm -rf "$work"' EXIT
       registry_auth "$work/docker"
       export DOCKER_CONFIG="$work/docker"
+      # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
+      trust_cwd
+
+      case "$candidate_from" in
+        rc)
+          crane ls "$DOMESTIK_IMAGE" >"$work/tags" 2>"$work/err" || die "cannot list the tags of $DOMESTIK_IMAGE ($(head -c 300 "$work/err"))"
+          prefix="$release_tag-rc."
+          best=-1
+          while IFS= read -r t; do
+            case "$t" in "$prefix"*) ;; *) continue ;; esac
+            n="${t#"$prefix"}"
+            case "$n" in '' | *[!0-9]*) continue ;; esac
+            if [ "$n" -gt "$best" ]; then best="$n"; fi
+          done <"$work/tags"
+          [ "$best" -ge 0 ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
+          candidate_tag="$prefix$best"
+          ;;
+        parent)
+          parent="$(git rev-parse --verify -q 'HEAD^1')" || die "HEAD has no parent commit: cannot find the image of the previous commit on main"
+          candidate_tag="dev-$(printf '%s' "$parent" | cut -c1-8)"
+          ;;
+      esac
+      valid_tag "$candidate_tag"
+      log "candidate: $candidate_tag"
       src="$DOMESTIK_IMAGE:$candidate_tag"
       dst="$DOMESTIK_IMAGE:$release_tag"
 
@@ -255,8 +378,6 @@ spec:
       esac
       [ "${#commit}" -ge 7 ] || die "invalid candidate commit: $commit"
 
-      # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
-      trust_cwd
       if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
         log "candidate commit $commit not in the clone, fetching it"
         git fetch --quiet --no-tags --depth=1 origin "$commit" >&2 || die "candidate commit $commit not found in the repository"
@@ -283,6 +404,7 @@ spec:
         log "promoted: $dst ($digest)"
       fi
       output digest "$digest"
+      output tag "$release_tag"
       printf '%s\n' "$digest"
   artifacts:
     reports:

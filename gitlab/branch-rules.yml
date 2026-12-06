@@ -1,0 +1,38 @@
+# Source du composant branch-rules (voir tools/gentemplates) : noms de branches, cibles de MR et
+# job de statut unique.
+spec:
+  description: "Vérifie les noms de branches et les cibles de MR du flow, et publie le job domestik / status, seul check requis. Documentation : docs/components/branch-rules.md"
+  inputs:
+    stage:
+      default: .pre
+      description: Stage du job domestik:branch-rules.
+    flow:
+      default: gitflow
+      options: [gitflow, simple]
+      description: "Flow du dépôt : gitflow vérifie les noms et les cibles, simple n'impose rien."
+---
+"domestik:branch-rules":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_FLOW: $[[ inputs.flow ]]
+    # Push : la branche ; MR : la branche source (l'autre variable est vide).
+    INPUT_BRANCH: $CI_COMMIT_BRANCH$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
+    INPUT_TARGET: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    GIT_STRATEGY: none
+  script:
+    - "@@script branch-rules@@"
+
+# Dernier stage : ne s'exécute que si tous les jobs précédents ont réussi (un job en échec le
+# saute et fait échouer le pipeline). Nom stable, le même sur toutes les plateformes.
+"domestik / status":
+  stage: .post
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "[domestik] every job of the pipeline succeeded"

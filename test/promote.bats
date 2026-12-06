@@ -39,7 +39,7 @@ setup() {
   [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0")" = "$RC_DIGEST" ]
   [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.1")" = "$RC_DIGEST" ]
   [ "$output" = "$RC_DIGEST" ]
-  [ "$(cat out)" = "digest=$RC_DIGEST" ]
+  [ "$(cat out)" = "$(printf 'digest=%s\ntag=1.0.0' "$RC_DIGEST")" ]
 }
 
 @test "promote rejects code diff" {
@@ -126,4 +126,49 @@ setup() {
   run_script promote
   [ "$status" -eq 0 ]
   excludes "$output$stderr" 's3cr3t'
+}
+
+# rc N : image candidate 1.0.0-rc.N du commit candidat, de digest propre (label n=N).
+rc() {
+  crane mutate --label "org.opencontainers.image.revision=$CANDIDATE" --label "n=$1" \
+    -t "$DOMESTIK_IMAGE:1.0.0-rc.$1" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
+}
+
+@test "promote picks the highest rc of the release (numeric order)" {
+  rc 2; rc 10; rc 9
+  crane mutate --label "org.opencontainers.image.revision=$CANDIDATE" -t "$DOMESTIK_IMAGE:1.0.1-rc.50" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
+  want=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.10")
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0")" = "$want" ]
+  contains "$stderr" "candidate: 1.0.0-rc.10"
+}
+
+@test "promote fails when the release has no rc" {
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=rc INPUT_RELEASE_TAG=2.0.0 run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "no 2.0.0-rc.<n> image"
+}
+
+@test "promote takes the dev image of the commit before the release merge" {
+  short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$RC_DIGEST" ]
+  contains "$stderr" "candidate: dev-$short"
+}
+
+@test "promote refuses candidate_tag and candidate_from together" {
+  INPUT_CANDIDATE_FROM=rc run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "candidate_tag or candidate_from"
+}
+
+@test "promote reads the release tag from DOMESTIK_VERSION" {
+  INPUT_RELEASE_TAG= DOMESTIK_VERSION=1.0.0 run_script promote
+  [ "$status" -eq 0 ]
+  [ "$(crane digest "$DOMESTIK_IMAGE:1.0.0")" = "$RC_DIGEST" ]
 }

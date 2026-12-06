@@ -61,3 +61,24 @@ extract() {
   [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[1].job' "$ROOT/templates/deploy.yml")" = domestik:push ]
   [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].needs[1].optional' "$ROOT/templates/deploy.yml")" = true ]
 }
+
+@test "generated branch-rules and changelog components behave like the originals" {
+  extract branch-rules
+  INPUT_FLOW=gitflow INPUT_BRANCH=feature/x INPUT_TARGET=main run --separate-stderr $SH "$BATS_TEST_TMPDIR/branch-rules.sh"
+  [ "$status" -eq 1 ]
+  contains "$stderr" "only release/x.y.z and hotfix/x.y.z"
+  command -v git-cliff >/dev/null || skip "git-cliff absent"
+  extract changelog
+  client_repo
+  git tag v1.0.0
+  stub curl
+  DOMESTIK_RELEASE_TOKEN=x GITLAB_CI=true INPUT_MODE=simple INPUT_BRANCH=main run --separate-stderr $SH "$BATS_TEST_TMPDIR/changelog.sh"
+  [ "$status" -eq 0 ]
+  contains "$stderr" "nothing to release since v1.0.0"
+  not_called '^curl'
+  # La configuration git-cliff recopiée dans le composant est complète (section Others).
+  commit 'random change'
+  DOMESTIK_RELEASE_TOKEN=x INPUT_MODE=gitflow INPUT_BRANCH=release/1.0.1 run --separate-stderr $SH "$BATS_TEST_TMPDIR/changelog.sh"
+  [ "$status" -eq 0 ]
+  contains "$(git --git-dir="$ORIGIN" show release/1.0.1:CHANGELOG.md)" "### Others"
+}

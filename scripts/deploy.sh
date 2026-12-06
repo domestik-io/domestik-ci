@@ -5,7 +5,8 @@
 #
 # Entrées :
 #   env     environnement (dev, staging, prod…), obligatoire
-#   tag     tag de l'image (ex. dev-1234abcd, 1.4.0), obligatoire
+#   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
+#           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
 #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
 # Comportement :
 #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
@@ -34,7 +35,7 @@ esac
 case "$env_name" in
   *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
 esac
-tag="$(input tag)"
+tag="$(input tag "${DOMESTIK_TAG:-}")"
 valid_tag "$tag"
 digest="$(input digest "${DOMESTIK_DIGEST:-}")"
 valid_digest "$digest"

@@ -1,0 +1,26 @@
+# Source du composant release-tag (voir tools/gentemplates) : tag vx.y.z du merge de release.
+spec:
+  description: "Crée le tag Git vx.y.z du merge de release sur main ; version lue dans la branche fusionnée (gitflow) ou dans CHANGELOG.md (simple). Documentation : docs/components/release-tag.md"
+  inputs:
+    stage:
+      default: build
+      description: Stage du job domestik:release-tag.
+    mode:
+      options: [gitflow, simple]
+      description: "gitflow : version = branche release/x.y.z ou hotfix/x.y.z fusionnée ; simple : première entrée ## [x.y.z] de CHANGELOG.md."
+---
+"domestik:release-tag":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: $[[ inputs.mode ]]
+    INPUT_SHA: $CI_COMMIT_SHA
+    DOMESTIK_OUTPUT: release-tag.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  script:
+    - "@@script release-tag@@"
+  artifacts:
+    reports:
+      dotenv: release-tag.env

@@ -1,0 +1,12 @@
+name: deliver
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: dev
+jobs:
+  deliver:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "${{ inputs.target }}"

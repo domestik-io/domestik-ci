@@ -141,3 +141,42 @@ lib() {
   [ "$(printf '%s' "$output" | base64 -d)" = 'robot$p+push:s3cr3t' ]
   [ "$(ls -l "$WORK/docker/config.json" | cut -c1-10)" = "-rw-------" ]
 }
+
+@test "ensure_pkgs installs the package named after the colon" {
+  stub_script apk 'printf "#!/bin/sh\n" >"$(dirname "$0")/domestik-gh"; chmod +x "$(dirname "$0")/domestik-gh"'
+  lib "ensure_pkgs sh domestik-gh:domestik-github-cli"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "apk add --no-cache --quiet domestik-github-cli" ]
+  contains "$stderr" "installing domestik-github-cli (apk)"
+}
+
+@test "ensure_pkgs fails on a command still missing" {
+  stub apk
+  lib "ensure_pkgs domestik-nope:domestik-nope-pkg"
+  [ "$status" -eq 1 ]
+  contains "$stderr" "command domestik-nope not found"
+}
+
+@test "ci_platform reads DOMESTIK_PLATFORM, GITLAB_CI then GITHUB_ACTIONS" {
+  DOMESTIK_PLATFORM=github GITLAB_CI=true lib "ci_platform"
+  [ "$output" = github ]
+  GITLAB_CI=true lib "ci_platform"
+  [ "$output" = gitlab ]
+  GITHUB_ACTIONS=true lib "ci_platform"
+  [ "$output" = github ]
+  DOMESTIK_PLATFORM=gitea lib "ci_platform"
+  [ "$status" -eq 1 ]
+  env -u GITLAB_CI -u GITHUB_ACTIONS $SH -c ". '$LIB'; ci_platform" 2>"$WORK/err" || true
+  contains "$(cat "$WORK/err")" "unknown CI platform"
+}
+
+@test "valid_version accepts x.y.z only" {
+  for v in 0.1.0 1.4.0 10.20.30; do
+    lib "valid_version $v"
+    [ "$status" -eq 0 ]
+  done
+  for v in 1.4 1.4.0.1 v1.4.0 01.2.3 1.2.x 1..2 1.2.3-rc.1 ''; do
+    lib "valid_version '$v'"
+    [ "$status" -eq 1 ]
+  done
+}

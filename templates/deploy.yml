@@ -43,7 +43,8 @@ spec:
       #
       # Entrées :
       #   env     environnement (dev, staging, prod…), obligatoire
-      #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0), obligatoire
+      #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
+      #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
       # Comportement :
       #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
@@ -207,18 +208,22 @@ spec:
         esac
       }
 
-      # ensure_pkgs COMMANDE… : installe avec apk (image alpine des jobs) les commandes absentes, du
-      # même nom que leur paquet ; ne fait rien hors alpine. need_cmd vérifie ensuite.
+      # ensure_pkgs COMMANDE[:PAQUET]… : installe avec apk (image alpine des jobs) les commandes
+      # absentes ; PAQUET vaut COMMANDE s'il est omis (gh:github-cli). Ne fait rien hors alpine.
+      # need_cmd vérifie ensuite.
       ensure_pkgs() {
         _missing=
-        for _cmd in "$@"; do
-          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
+        _cmds=
+        for _spec in "$@"; do
+          _cmd="${_spec%%:*}"
+          _cmds="$_cmds $_cmd"
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing ${_spec#*:}"
         done
         if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
           log "installing$_missing (apk)"
           apk add --no-cache --quiet $_missing >&2
         fi
-        need_cmd "$@"
+        need_cmd $_cmds
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -233,6 +238,79 @@ spec:
       trust_cwd() {
         git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
       }
+
+      # ci_platform : plateforme du job, gitlab ou github. DOMESTIK_PLATFORM l'impose (les actions
+      # GitHub la posent : gh-run.sh ne transmet pas les variables GITHUB_* au conteneur) ; sinon
+      # GITLAB_CI ou GITHUB_ACTIONS.
+      ci_platform() {
+        if [ -n "${DOMESTIK_PLATFORM:-}" ]; then
+          case "$DOMESTIK_PLATFORM" in
+            gitlab | github) echo "$DOMESTIK_PLATFORM" ;;
+            *) die "unknown DOMESTIK_PLATFORM: $DOMESTIK_PLATFORM (gitlab or github)" ;;
+          esac
+        elif [ -n "${GITLAB_CI:-}" ]; then
+          echo gitlab
+        elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+          echo github
+        else
+          die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
+      valid_version() {
+        case "$1" in
+          *.*.*.*) die "invalid version: $1 (x.y.z expected)" ;;
+          *.*.*) ;;
+          *) die "invalid version: $1 (x.y.z expected)" ;;
+        esac
+        _r="${1#*.}"
+        for _part in "${1%%.*}" "${_r%%.*}" "${_r#*.}"; do
+          case "$_part" in
+            '' | *[!0-9]* | 0?*) die "invalid version: $1 (x.y.z expected)" ;;
+          esac
+        done
+      }
+
+      # release_auth DIR : prépare les appels authentifiés avec DOMESTIK_RELEASE_TOKEN (secret).
+      #   GitLab : DIR/curl.cfg (0600), en-tête PRIVATE-TOKEN lu par curl -K ; le jeton n'est jamais
+      #            sur une ligne de commande ;
+      #   GitHub : GH_TOKEN exporté pour gh, GH_HOST si INPUT_SERVER_URL n'est pas github.com.
+      release_auth() {
+        need_env DOMESTIK_RELEASE_TOKEN
+        case "$(ci_platform)" in
+          gitlab)
+            need_env CI_API_V4_URL CI_PROJECT_ID
+            mkdir -p "$1"
+            (
+              umask 077
+              printf 'header = "PRIVATE-TOKEN: %s"\n' "$DOMESTIK_RELEASE_TOKEN" >"$1/curl.cfg"
+            )
+            ;;
+          github)
+            GH_TOKEN="$DOMESTIK_RELEASE_TOKEN"
+            export GH_TOKEN
+            _host="$(printf '%s' "${INPUT_SERVER_URL:-https://github.com}" | sed 's|^[a-z]*://||; s|[:/].*||')"
+            if [ "$_host" != github.com ]; then
+              GH_HOST="$_host"
+              export GH_HOST
+            fi
+            ;;
+        esac
+      }
+
+      # gitlab_api DIR MÉTHODE CHEMIN [FICHIER_JSON] : appel de l'API GitLab du projet
+      # ($CI_API_V4_URL/projects/$CI_PROJECT_ID/CHEMIN) avec DIR/curl.cfg (release_auth). Corps de la
+      # réponse dans DIR/body, code HTTP sur stdout (000 si curl échoue).
+      gitlab_api() {
+        set -- "$1" "$2" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/$3" "${4:-}"
+        if [ -n "$4" ]; then
+          curl -sS -K "$1/curl.cfg" -X "$2" -H 'Content-Type: application/json' --data "@$4" \
+            -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        else
+          curl -sS -K "$1/curl.cfg" -X "$2" -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        fi
+      }
       # --- fin de scripts/lib.sh ---
 
       need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
@@ -244,7 +322,7 @@ spec:
       case "$env_name" in
         *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
       esac
-      tag="$(input tag)"
+      tag="$(input tag "${DOMESTIK_TAG:-}")"
       valid_tag "$tag"
       digest="$(input digest "${DOMESTIK_DIGEST:-}")"
       valid_digest "$digest"

@@ -1,0 +1,21 @@
+name: domestik branch-rules
+description: "Vérifie le nom de la branche et la cible de la PR selon le flow. Documentation : docs/components/branch-rules.md"
+inputs:
+  flow:
+    description: "gitflow (noms et cibles vérifiés) ou simple (aucune règle)."
+    default: gitflow
+  branch:
+    description: Branche poussée, ou branche source de la PR.
+    default: ${{ github.head_ref || github.ref_name }}
+  target:
+    description: Branche cible de la PR ; vide pour un push.
+    default: ${{ github.base_ref }}
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        INPUT_FLOW: ${{ inputs.flow }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_TARGET: ${{ inputs.target }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" branch-rules

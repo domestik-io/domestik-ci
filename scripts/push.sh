@@ -4,7 +4,8 @@
 #
 # Entrée : tag (obligatoire, ex. dev-1234abcd, 1.4.0-rc.2).
 # Lit image.tar (crane push) ou, à défaut, image.ref (crane copy par digest, sans reconstruire).
-# Sortie : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST).
+# Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
+# tag dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
 # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD.
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -34,4 +35,5 @@ fi
 digest="$(crane digest "$dst")"
 log "pushed: $dst ($digest)"
 output digest "$digest"
+output tag "$tag"
 printf '%s\n' "$digest"
