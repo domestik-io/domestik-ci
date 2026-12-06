@@ -60,6 +60,8 @@ g() {
     -c user.name="Domestik CI" -c user.email=ci@domestik.fr "$@"
 }
 
+trust_cwd
+
 # Registre : identifiants optionnels, utilisés seulement pour lire les labels des images.
 mkdir -p "$work/docker"
 if [ -n "${DOMESTIK_REGISTRY:-}" ] && [ -n "${DOMESTIK_REGISTRY_USER:-}" ] && [ -n "${DOMESTIK_REGISTRY_PASSWORD:-}" ]; then
@@ -97,10 +99,21 @@ if [ -z "$our_rev" ]; then our_rev="$pipeline_commit"; fi
 # la nôtre (la nôtre en est un ancêtre strict). Indéterminable : faux, avec un avertissement.
 deployed_is_newer() {
   [ -f "$repo/$file" ] || return 1
-  _drepo="$(yq '.image.repository // ""' "$repo/$file" 2>/dev/null || true)"
-  _ddigest="$(yq '.image.digest // ""' "$repo/$file" 2>/dev/null || true)"
+  _drepo="$(yq '.image.repository | select(tag == "!!str")' "$repo/$file" 2>/dev/null || true)"
+  _ddigest="$(yq '.image.digest | select(tag == "!!str")' "$repo/$file" 2>/dev/null || true)"
   if [ -z "$_drepo" ] || [ -z "$_ddigest" ]; then
     log "warning: no deployed image in $file: revision order not checked"
+    return 1
+  fi
+  # Valeurs d'un fichier du repo de config, pas de confiance : validées avant crane.
+  case "$_drepo" in
+    -* | *[!A-Za-z0-9._/:-]*)
+      log "warning: invalid image.repository in $file: revision order not checked"
+      return 1
+      ;;
+  esac
+  if ! (valid_digest "$_ddigest") >/dev/null 2>&1; then
+    log "warning: invalid image.digest in $file: revision order not checked"
     return 1
   fi
   _drev="$(revision_of "$_drepo@$_ddigest")"
@@ -112,10 +125,18 @@ deployed_is_newer() {
     log "warning: revision $_drev or $our_rev not in the application history: revision order not checked"
     return 1
   fi
-  _o="$(git rev-parse "$our_rev^{commit}")"
-  _d="$(git rev-parse "$_drev^{commit}")"
+  if ! _o="$(git rev-parse "$our_rev^{commit}" 2>/dev/null)" || ! _d="$(git rev-parse "$_drev^{commit}" 2>/dev/null)"; then
+    log "warning: git cannot resolve revision $our_rev or $_drev: revision order not checked"
+    return 1
+  fi
   [ "$_o" != "$_d" ] || return 1
-  git merge-base --is-ancestor "$_o" "$_d" 2>/dev/null || return 1
+  _rc=0
+  git merge-base --is-ancestor "$_o" "$_d" 2>/dev/null || _rc=$?
+  if [ "$_rc" -gt 1 ]; then
+    log "warning: git merge-base failed (code $_rc): revision order not checked"
+    return 1
+  fi
+  [ "$_rc" -eq 0 ] || return 1
   log "deployed revision $_d is newer than $_o: nothing to deploy"
 }
 

@@ -167,3 +167,10 @@ run_user_script() {
   log "commande personnalisée : $1"
   sh -ec "$1"
 }
+
+# trust_cwd : déclare le répertoire courant sûr pour git. Dans le conteneur d'un job GitHub, le
+# dépôt appartient à l'utilisateur du runner, pas à root : sans cela git refuse toute commande
+# (« dubious ownership »).
+trust_cwd() {
+  git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+}

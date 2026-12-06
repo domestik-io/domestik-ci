@@ -55,7 +55,7 @@ esac
 [ "${#commit}" -ge 7 ] || die "commit candidat invalide : $commit"
 
 # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
-git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+trust_cwd
 if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
   log "commit candidat $commit absent du clone, récupération"
   git fetch --quiet --no-tags --depth=1 origin "$commit" >&2 || die "commit candidat $commit introuvable dans le dépôt"

@@ -264,3 +264,45 @@ exec '$REAL_GIT' \"\$@\""
   [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$NEW_IMG" ]
   [ "$(grep -c ' push ' "$CALLS")" -eq 1 ]
 }
+
+@test "deploy trusts the application directory for git (GitHub container, foreign owner)" {
+  app_history
+  : >"$GIT_CONFIG_GLOBAL"
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$(git config --global --get-all safe.directory)" "$WORK"
+}
+
+@test "deploy warns and deploys when the deployed image.yaml has no digest" {
+  app_history
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "no deployed image"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
+}
+
+@test "deploy warns and deploys when the deployed repository is invalid" {
+  app_history
+  set_deployed "$NEW_IMG"
+  git -C "$BATS_TEST_TMPDIR/setdep" pull -q
+  R='--help' yq -i '.image.repository = strenv(R)' "$BATS_TEST_TMPDIR/setdep/envs/dev/image.yaml"
+  git -C "$BATS_TEST_TMPDIR/setdep" commit -qam 'chore(dev): bad repository'
+  git -C "$BATS_TEST_TMPDIR/setdep" push -q origin HEAD
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "invalid image.repository"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
+}
+
+@test "deploy warns and deploys when the deployed digest is not a scalar digest" {
+  app_history
+  set_deployed "$NEW_IMG"
+  git -C "$BATS_TEST_TMPDIR/setdep" pull -q
+  yq -i '.image.digest = ["x"]' "$BATS_TEST_TMPDIR/setdep/envs/dev/image.yaml"
+  git -C "$BATS_TEST_TMPDIR/setdep" commit -qam 'chore(dev): list digest'
+  git -C "$BATS_TEST_TMPDIR/setdep" push -q origin HEAD
+  INPUT_TAG=old INPUT_DIGEST="$OLD_IMG" run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "no deployed image"
+  [ "$(config_file envs/dev/image.yaml | yq .image.digest)" = "$OLD_IMG" ]
+}
