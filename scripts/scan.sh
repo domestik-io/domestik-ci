@@ -17,7 +17,7 @@ digest="$(input digest "${DOMESTIK_DIGEST:-}")"
 block_on="$(input block_on none)"
 case "$block_on" in
   none | critical) ;;
-  *) die "block_on inconnu : $block_on (none ou critical)" ;;
+  *) die "unknown block_on: $block_on (none or critical)" ;;
 esac
 valid_digest "$digest"
 need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
@@ -26,7 +26,7 @@ ensure_pkgs curl jq
 # Échec de Harbor : avertissement en mode rapport, erreur en mode bloquant.
 fail() {
   if [ "$block_on" = critical ]; then die "$*"; fi
-  log "AVERTISSEMENT: $* (scan non bloquant, on continue)"
+  log "warning: $* (non-blocking scan, continuing)"
   exit 0
 }
 
@@ -35,7 +35,7 @@ path="${DOMESTIK_IMAGE#*/}"
 project="${path%%/*}"
 repo="${path#*/}"
 if [ -z "$project" ] || [ "$repo" = "$path" ]; then
-  die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+  die "unexpected DOMESTIK_IMAGE: $DOMESTIK_IMAGE (<registry>/<project>/<repository>)"
 fi
 # Harbor exige le nom de dépôt doublement encodé (/ -> %252F).
 repo_enc="$(printf '%s' "$repo" | sed 's|/|%252F|g')"
@@ -55,11 +55,11 @@ call() {
     -o "$work/body" -w '%{http_code}' "$2" || echo 000
 }
 
-log "scan Harbor de $DOMESTIK_IMAGE@$digest"
+log "Harbor scan of $DOMESTIK_IMAGE@$digest"
 code="$(call POST "$artifact/scan")"
 case "$code" in
   2??) ;;
-  *) fail "Harbor a refusé le scan (HTTP $code) ; le robot a-t-il la permission scan ?" ;;
+  *) fail "Harbor refused the scan (HTTP $code); does the robot have the scan permission?" ;;
 esac
 
 timeout="${DOMESTIK_SCAN_TIMEOUT:-600}"
@@ -69,32 +69,32 @@ while :; do
   code="$(call GET "$artifact?with_scan_overview=true")"
   case "$code" in
     2??) ;;
-    *) fail "lecture de l'état du scan impossible (HTTP $code)" ;;
+    *) fail "cannot read the scan status (HTTP $code)" ;;
   esac
   state="$(jq -r '[.scan_overview // {} | .[] | .scan_status][0] // "Pending"' "$work/body")"
   case "$state" in
     Success) break ;;
-    Error | Stopped) fail "le scan Harbor a fini en état $state" ;;
+    Error | Stopped) fail "the Harbor scan ended in state $state" ;;
   esac
-  [ $(($(date +%s) - start)) -lt "$timeout" ] || fail "scan non terminé après ${timeout}s (état $state)"
+  [ $(($(date +%s) - start)) -lt "$timeout" ] || fail "scan not finished after ${timeout}s (state $state)"
   sleep "$interval"
 done
 
 code="$(call GET "$artifact/additions/vulnerabilities")"
 case "$code" in
   2??) ;;
-  *) fail "lecture du rapport impossible (HTTP $code)" ;;
+  *) fail "cannot read the scan report (HTTP $code)" ;;
 esac
 jq '[.[] | .vulnerabilities // [] | .[]]' "$work/body" >"$work/vulns.json"
 
-log "vulnérabilités par gravité :"
+log "vulnerabilities by severity:"
 jq -r 'group_by(.severity) | map("  \(.[0].severity) : \(length)") | .[]' "$work/vulns.json" >&2
-[ "$(jq length "$work/vulns.json")" -gt 0 ] || log "  aucune"
-jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(.version) -> \(if (.fix_version // "") == "" then "pas de correctif" else .fix_version end)"' \
+[ "$(jq length "$work/vulns.json")" -gt 0 ] || log "  none"
+jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(.version) -> \(if (.fix_version // "") == "" then "no fix available" else .fix_version end)"' \
   "$work/vulns.json" >&2
 
 fixable="$(jq '[.[] | select(.severity == "Critical" and (.fix_version // "") != "")] | length' "$work/vulns.json")"
 if [ "$block_on" = critical ] && [ "$fixable" -gt 0 ]; then
-  die "$fixable vulnérabilité(s) Critical corrigeable(s) : mettre à jour l'image de base ou les dépendances"
+  die "$fixable fixable Critical vulnerability(ies): update the base image or the dependencies"
 fi
-log "scan terminé ($fixable Critical corrigeable(s), block_on=$block_on)"
+log "scan finished ($fixable fixable Critical, block_on=$block_on)"

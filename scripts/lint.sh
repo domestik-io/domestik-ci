@@ -19,12 +19,12 @@ if [ -n "$script" ]; then
 fi
 
 none() {
-  log "aucun linter configuré pour la stack $1 : $2 (rien à faire)"
+  log "no linter configured for the $1 stack: $2 (nothing to do)"
   exit 0
 }
 
 stack="$(resolve_stack)"
-log "lint de la stack $stack"
+log "linting the $stack stack"
 case "$stack" in
   node)
     if [ -f package-lock.json ]; then npm ci; else npm install; fi
@@ -37,7 +37,7 @@ case "$stack" in
       if [ -f "$f" ]; then set -- "$@" "$f"; fi
     done
     if [ "$#" -eq 0 ] || ! grep -Eiqs '(^|[^a-z0-9_-])ruff([^a-z0-9_-]|$)' "$@"; then
-      none python "ruff n'est déclaré ni dans requirements*.txt ni dans pyproject.toml"
+      none python "ruff is declared in neither requirements*.txt nor pyproject.toml"
     fi
     if [ -f requirements.txt ]; then
       pip install -r requirements.txt
@@ -52,7 +52,7 @@ case "$stack" in
     has_lint=no
     if grep -Eq '^[[:space:]]*lint([[:space:]]|$)' "$scripts_list"; then has_lint=yes; fi
     rm -f "$scripts_list"
-    [ "$has_lint" = yes ] || none php "composer.json ne définit pas de script lint"
+    [ "$has_lint" = yes ] || none php "composer.json defines no lint script"
     composer install --no-interaction --no-progress
     composer run-script lint
     ;;

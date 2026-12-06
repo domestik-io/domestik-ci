@@ -64,7 +64,7 @@ spec:
 
       # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
       die() {
-        printf '[domestik] ERREUR: %s\n' "$*" >&2
+        printf '[domestik] error: %s\n' "$*" >&2
         exit 1
       }
 
@@ -77,22 +77,22 @@ spec:
 
       # _value NOM : affiche la valeur de la variable NOM (vide si absente).
       _value() {
-        _valid_name "$1" || die "nom de variable invalide : $1"
+        _valid_name "$1" || die "invalid variable name: $1"
         eval "printf '%s' \"\${$1:-}\""
       }
 
       # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
       need_env() {
         for _name in "$@"; do
-          _valid_name "$_name" || die "nom de variable invalide : $_name"
-          [ -n "$(_value "$_name")" ] || die "variable ${_name} absente ou vide"
+          _valid_name "$_name" || die "invalid variable name: $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} is unset or empty"
         done
       }
 
       # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
       need_cmd() {
         for _cmd in "$@"; do
-          command -v "$_cmd" >/dev/null 2>&1 || die "commande ${_cmd} introuvable dans le PATH"
+          command -v "$_cmd" >/dev/null 2>&1 || die "command ${_cmd} not found in PATH"
         done
       }
 
@@ -102,7 +102,7 @@ spec:
         _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
         _val="$(_value "$_var")"
         if [ -z "$_val" ]; then
-          [ "$#" -ge 2 ] || die "entrée $1 obligatoire ($_var vide)"
+          [ "$#" -ge 2 ] || die "input $1 is required ($_var is empty)"
           _val="$2"
         fi
         printf '%s\n' "$_val"
@@ -133,7 +133,7 @@ spec:
         elif [ -f package.json ]; then
           echo node
         else
-          die "stack non reconnue : ni go.mod, ni composer.json, ni requirements.txt/pyproject.toml, ni package.json (entrée stack ou script)"
+          die "stack not recognized: none of go.mod, composer.json, requirements.txt/pyproject.toml, package.json found (set the stack or script input)"
         fi
       }
 
@@ -143,7 +143,7 @@ spec:
         case "$_stack" in
           auto) detect_stack ;;
           node | python | php | go) echo "$_stack" ;;
-          *) die "stack inconnue : $_stack (auto, node, python, php ou go)" ;;
+          *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
       }
 
@@ -164,12 +164,12 @@ spec:
       valid_tag() {
         case "$1" in
           [A-Za-z0-9_]*) ;;
-          *) die "tag invalide : $1" ;;
+          *) die "invalid tag: $1" ;;
         esac
         case "$1" in
-          *[!A-Za-z0-9_.-]*) die "tag invalide : $1" ;;
+          *[!A-Za-z0-9_.-]*) die "invalid tag: $1" ;;
         esac
-        [ "${#1}" -le 128 ] || die "tag invalide (plus de 128 caractères)"
+        [ "${#1}" -le 128 ] || die "invalid tag (longer than 128 characters)"
       }
 
       # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
@@ -177,10 +177,10 @@ spec:
         _hex="${1#sha256:}"
         case "$1:${#_hex}" in
           sha256:*:64) ;;
-          *) die "digest invalide : $1" ;;
+          *) die "invalid digest: $1" ;;
         esac
         case "$_hex" in
-          *[!0-9a-f]*) die "digest invalide : $1" ;;
+          *[!0-9a-f]*) die "invalid digest: $1" ;;
         esac
       }
 
@@ -192,7 +192,7 @@ spec:
           command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing $_cmd"
         done
         if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
-          log "installation de$_missing (apk)"
+          log "installing$_missing (apk)"
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd "$@"
@@ -200,7 +200,7 @@ spec:
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
-        log "commande personnalisée : $1"
+        log "custom command: $1"
         sh -ec "$1"
       }
 
@@ -216,7 +216,7 @@ spec:
       block_on="$(input block_on none)"
       case "$block_on" in
         none | critical) ;;
-        *) die "block_on inconnu : $block_on (none ou critical)" ;;
+        *) die "unknown block_on: $block_on (none or critical)" ;;
       esac
       valid_digest "$digest"
       need_env DOMESTIK_IMAGE DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
@@ -225,7 +225,7 @@ spec:
       # Échec de Harbor : avertissement en mode rapport, erreur en mode bloquant.
       fail() {
         if [ "$block_on" = critical ]; then die "$*"; fi
-        log "AVERTISSEMENT: $* (scan non bloquant, on continue)"
+        log "warning: $* (non-blocking scan, continuing)"
         exit 0
       }
 
@@ -234,7 +234,7 @@ spec:
       project="${path%%/*}"
       repo="${path#*/}"
       if [ -z "$project" ] || [ "$repo" = "$path" ]; then
-        die "DOMESTIK_IMAGE inattendu : $DOMESTIK_IMAGE (<registre>/<projet>/<dépôt>)"
+        die "unexpected DOMESTIK_IMAGE: $DOMESTIK_IMAGE (<registry>/<project>/<repository>)"
       fi
       # Harbor exige le nom de dépôt doublement encodé (/ -> %252F).
       repo_enc="$(printf '%s' "$repo" | sed 's|/|%252F|g')"
@@ -254,11 +254,11 @@ spec:
           -o "$work/body" -w '%{http_code}' "$2" || echo 000
       }
 
-      log "scan Harbor de $DOMESTIK_IMAGE@$digest"
+      log "Harbor scan of $DOMESTIK_IMAGE@$digest"
       code="$(call POST "$artifact/scan")"
       case "$code" in
         2??) ;;
-        *) fail "Harbor a refusé le scan (HTTP $code) ; le robot a-t-il la permission scan ?" ;;
+        *) fail "Harbor refused the scan (HTTP $code); does the robot have the scan permission?" ;;
       esac
 
       timeout="${DOMESTIK_SCAN_TIMEOUT:-600}"
@@ -268,32 +268,32 @@ spec:
         code="$(call GET "$artifact?with_scan_overview=true")"
         case "$code" in
           2??) ;;
-          *) fail "lecture de l'état du scan impossible (HTTP $code)" ;;
+          *) fail "cannot read the scan status (HTTP $code)" ;;
         esac
         state="$(jq -r '[.scan_overview // {} | .[] | .scan_status][0] // "Pending"' "$work/body")"
         case "$state" in
           Success) break ;;
-          Error | Stopped) fail "le scan Harbor a fini en état $state" ;;
+          Error | Stopped) fail "the Harbor scan ended in state $state" ;;
         esac
-        [ $(($(date +%s) - start)) -lt "$timeout" ] || fail "scan non terminé après ${timeout}s (état $state)"
+        [ $(($(date +%s) - start)) -lt "$timeout" ] || fail "scan not finished after ${timeout}s (state $state)"
         sleep "$interval"
       done
 
       code="$(call GET "$artifact/additions/vulnerabilities")"
       case "$code" in
         2??) ;;
-        *) fail "lecture du rapport impossible (HTTP $code)" ;;
+        *) fail "cannot read the scan report (HTTP $code)" ;;
       esac
       jq '[.[] | .vulnerabilities // [] | .[]]' "$work/body" >"$work/vulns.json"
 
-      log "vulnérabilités par gravité :"
+      log "vulnerabilities by severity:"
       jq -r 'group_by(.severity) | map("  \(.[0].severity) : \(length)") | .[]' "$work/vulns.json" >&2
-      [ "$(jq length "$work/vulns.json")" -gt 0 ] || log "  aucune"
-      jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(.version) -> \(if (.fix_version // "") == "" then "pas de correctif" else .fix_version end)"' \
+      [ "$(jq length "$work/vulns.json")" -gt 0 ] || log "  none"
+      jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(.version) -> \(if (.fix_version // "") == "" then "no fix available" else .fix_version end)"' \
         "$work/vulns.json" >&2
 
       fixable="$(jq '[.[] | select(.severity == "Critical" and (.fix_version // "") != "")] | length' "$work/vulns.json")"
       if [ "$block_on" = critical ] && [ "$fixable" -gt 0 ]; then
-        die "$fixable vulnérabilité(s) Critical corrigeable(s) : mettre à jour l'image de base ou les dépendances"
+        die "$fixable fixable Critical vulnerability(ies): update the base image or the dependencies"
       fi
-      log "scan terminé ($fixable Critical corrigeable(s), block_on=$block_on)"
+      log "scan finished ($fixable fixable Critical, block_on=$block_on)"

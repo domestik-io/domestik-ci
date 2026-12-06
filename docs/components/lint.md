@@ -2,7 +2,7 @@
 
 ## Rôle
 
-Lance le linter de la stack du dépôt, s'il est configuré ; sinon le job réussit sans rien faire (le message « aucun linter configuré » l'indique). Job `domestik:lint`, à côté des tests.
+Lance le linter de la stack du dépôt, s'il est configuré ; sinon le job réussit sans rien faire (le message « no linter configured » l'indique). Job `domestik:lint`, à côté des tests.
 
 | Stack | Commande par défaut | Condition |
 |---|---|---|

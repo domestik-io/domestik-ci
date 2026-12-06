@@ -29,10 +29,10 @@ need_env DOMESTIK_IMAGE DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
 env_name="$(input env)"
 case "$env_name" in
   [a-z0-9]*) ;;
-  *) die "env invalide : $env_name" ;;
+  *) die "invalid env: $env_name" ;;
 esac
 case "$env_name" in
-  *[!a-z0-9-]*) die "env invalide : $env_name (minuscules, chiffres et tirets)" ;;
+  *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
 esac
 tag="$(input tag)"
 valid_tag "$tag"
@@ -40,7 +40,7 @@ digest="$(input digest "${DOMESTIK_DIGEST:-}")"
 valid_digest "$digest"
 delay="${DOMESTIK_DEPLOY_RETRY_DELAY:-2}"
 case "$delay" in
-  '' | *[!0-9]*) die "DOMESTIK_DEPLOY_RETRY_DELAY invalide : $delay (secondes)" ;;
+  '' | *[!0-9]*) die "invalid DOMESTIK_DEPLOY_RETRY_DELAY: $delay (seconds)" ;;
 esac
 ensure_pkgs git yq crane
 
@@ -140,21 +140,21 @@ deployed_is_newer() {
   log "deployed revision $_d is newer than $_o: nothing to deploy"
 }
 
-log "clone du repo de config"
+log "cloning the config repo"
 git -c credential.helper= -c "credential.helper=$helper" \
   clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$repo" 2>"$work/err" \
-  || die "clone du repo de config impossible : $(head -c 500 "$work/err")"
+  || die "cannot clone the config repo: $(head -c 500 "$work/err")"
 branch="$(git -C "$repo" symbolic-ref --short HEAD)"
 
 export DOMESTIK_DEPLOY_REPOSITORY="$DOMESTIK_IMAGE" DOMESTIK_DEPLOY_TAG="$tag" DOMESTIK_DEPLOY_DIGEST="$digest"
 attempt=1
 while :; do
   if [ "$attempt" -gt 1 ]; then
-    g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "fetch du repo de config impossible : $(head -c 500 "$work/err")"
+    g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "cannot fetch the config repo: $(head -c 500 "$work/err")"
     g reset --quiet --hard "origin/$branch"
   fi
   if [ ! -d "$repo/envs/$env_name" ]; then
-    log "pas d'environnement $env_name dans le repo de config (envs/$env_name/ absent) : rien à déployer"
+    log "no $env_name environment in the config repo (envs/$env_name/ missing): nothing to deploy"
     exit 0
   fi
   if deployed_is_newer; then exit 0; fi
@@ -163,23 +163,23 @@ while :; do
   yq -i '.image.repository = strenv(DOMESTIK_DEPLOY_REPOSITORY) | .image.tag = strenv(DOMESTIK_DEPLOY_TAG) | .image.digest = strenv(DOMESTIK_DEPLOY_DIGEST)' "$repo/$file"
   g add -- "$file"
   if g diff --cached --quiet; then
-    log "$file déjà à jour ($tag, $digest) : rien à commiter"
+    log "$file already up to date ($tag, $digest): nothing to commit"
     exit 0
   fi
   g commit --quiet -m "chore($env_name): deploy $tag" -- "$file"
   if g push --quiet origin "HEAD:refs/heads/$branch" 2>"$work/err"; then
-    log "déployé : $file -> $tag ($digest), branche $branch"
+    log "deployed: $file -> $tag ($digest), branch $branch"
     exit 0
   fi
   # Seule une course (la branche a avancé) justifie un nouvel essai ; un refus de hook ou de
   # branche protégée (« [remote rejected] ») échoue tout de suite avec sa cause.
   case "$(cat "$work/err")" in
-    *"[remote rejected]"*) die "push du repo de config refusé par le serveur : $(head -c 500 "$work/err")" ;;
+    *"[remote rejected]"*) die "push to the config repo rejected by the server: $(head -c 500 "$work/err")" ;;
     *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
-    *) die "push du repo de config refusé : $(head -c 500 "$work/err")" ;;
+    *) die "push to the config repo refused: $(head -c 500 "$work/err")" ;;
   esac
-  [ "$attempt" -lt 5 ] || die "push du repo de config refusé 5 fois (commits concurrents) : abandon ($(head -c 500 "$work/err"))"
-  log "push refusé, un autre pipeline a commité entre-temps (essai $attempt/5) : nouvel essai"
+  [ "$attempt" -lt 5 ] || die "push to the config repo refused 5 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
+  log "push refused, another pipeline committed in the meantime (attempt $attempt/5): retrying"
   sleep "$((delay * attempt))"
   attempt=$((attempt + 1))
 done

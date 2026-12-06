@@ -32,12 +32,12 @@ export DOCKER_CONFIG="$work/docker"
 src="$DOMESTIK_IMAGE:$candidate_tag"
 dst="$DOMESTIK_IMAGE:$release_tag"
 
-digest="$(crane digest "$src" 2>"$work/err")" || die "image candidate introuvable : $src ($(head -c 300 "$work/err"))"
+digest="$(crane digest "$src" 2>"$work/err")" || die "candidate image not found: $src ($(head -c 300 "$work/err"))"
 valid_digest "$digest"
 
 # Le label de l'image fait foi : candidate_commit ne sert que si l'image n'en a pas, et ne peut
 # jamais le contredire (sinon une entrée mal câblée désactiverait la vérification du code).
-crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "configuration de l'image $src illisible"
+crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "cannot read the configuration of image $src"
 label="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
 if [ -n "$label" ] && [ -n "$commit" ]; then
   # Égaux si l'un est le préfixe de l'autre (SHA court ou complet).
@@ -45,41 +45,41 @@ if [ -n "$label" ] && [ -n "$commit" ]; then
   if [ "${#commit}" -lt "$_n" ]; then _n="${#commit}"; fi
   _a="$(printf '%s' "$label" | cut -c "1-$_n")"
   _b="$(printf '%s' "$commit" | cut -c "1-$_n")"
-  [ "$_a" = "$_b" ] || die "candidate_commit ($commit) contredit le label org.opencontainers.image.revision de l'image $src ($label) : le label fait foi, retirer l'entrée candidate_commit"
+  [ "$_a" = "$_b" ] || die "candidate_commit ($commit) contradicts the org.opencontainers.image.revision label of image $src ($label): the label is authoritative, remove the candidate_commit input"
 fi
 if [ -n "$label" ]; then commit="$label"; fi
-[ -n "$commit" ] || die "l'image $src n'a pas de label org.opencontainers.image.revision (construite sans revision ?) : passer l'entrée candidate_commit"
+[ -n "$commit" ] || die "image $src has no org.opencontainers.image.revision label (built without revision?): set the candidate_commit input"
 case "$commit" in
-  *[!0-9a-f]* | '') die "commit candidat invalide : $commit" ;;
+  *[!0-9a-f]* | '') die "invalid candidate commit: $commit" ;;
 esac
-[ "${#commit}" -ge 7 ] || die "commit candidat invalide : $commit"
+[ "${#commit}" -ge 7 ] || die "invalid candidate commit: $commit"
 
 # Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
 trust_cwd
 if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
-  log "commit candidat $commit absent du clone, récupération"
-  git fetch --quiet --no-tags --depth=1 origin "$commit" >&2 || die "commit candidat $commit introuvable dans le dépôt"
+  log "candidate commit $commit not in the clone, fetching it"
+  git fetch --quiet --no-tags --depth=1 origin "$commit" >&2 || die "candidate commit $commit not found in the repository"
 fi
 
 # Différences de code entre l'image validée et HEAD, CHANGELOG.md mis à part.
-git diff --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD impossible"
+git diff --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD failed"
 grep -vx 'CHANGELOG.md' "$work/diff" >"$work/code" || true
 if [ -s "$work/code" ]; then
-  log "fichiers modifiés depuis le commit de l'image validée ($commit) :"
+  log "files changed since the validated image commit ($commit):"
   head -n 50 "$work/code" | sed 's/^/  /' >&2
-  die "le code diffère de l'image validée $src : on ne reconstruit pas entre la validation et la prod. Refaire une image candidate (rc) depuis ce code."
+  die "code differs from the validated image: $src is not built from this code; we never rebuild between validation and prod. Build a new candidate (rc) image from this code."
 fi
-log "code identique à l'image validée ($commit), CHANGELOG.md mis à part"
+log "code identical to the validated image ($commit), apart from CHANGELOG.md"
 
 # Tag de release déjà présent (pipeline relancé) : accepté s'il pointe déjà sur la même image.
 if existing="$(crane digest "$dst" 2>/dev/null)"; then
-  [ "$existing" = "$digest" ] || die "le tag $release_tag existe déjà sur une autre image ($existing) : les tags de release sont immuables"
-  log "déjà promu : $dst ($digest)"
+  [ "$existing" = "$digest" ] || die "tag $release_tag already exists on another image ($existing): release tags are immutable"
+  log "already promoted: $dst ($digest)"
 else
   log "crane copy $DOMESTIK_IMAGE@$digest -> $dst"
   crane copy "$DOMESTIK_IMAGE@$digest" "$dst" >&2
-  [ "$(crane digest "$dst")" = "$digest" ] || die "digest de $dst différent de l'image candidate après la copie"
-  log "promu : $dst ($digest)"
+  [ "$(crane digest "$dst")" = "$digest" ] || die "digest of $dst differs from the candidate image after the copy"
+  log "promoted: $dst ($digest)"
 fi
 output digest "$digest"
 printf '%s\n' "$digest"

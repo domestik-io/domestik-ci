@@ -27,16 +27,16 @@ dockerfile="$(input dockerfile Dockerfile)"
 strategy="$(input strategy auto)"
 revision="$(input revision "")"
 case "$revision" in
-  '') log "AVERTISSEMENT: pas de revision : l'image n'aura pas de label org.opencontainers.image.revision, promote ne pourra pas vérifier son code" ;;
-  *[!0-9a-f]*) die "revision invalide : $revision (SHA de commit attendu)" ;;
+  '') log "warning: no revision: the image will have no org.opencontainers.image.revision label, promote will not be able to check its code" ;;
+  *[!0-9a-f]*) die "invalid revision: $revision (commit SHA expected)" ;;
   *)
     if [ "${#revision}" -lt 7 ] || [ "${#revision}" -gt 64 ]; then
-      die "revision invalide : $revision (SHA de commit attendu)"
+      die "invalid revision: $revision (commit SHA expected)"
     fi
     ;;
 esac
 
-[ -d "$context" ] || die "répertoire de build introuvable : $context"
+[ -d "$context" ] || die "build directory not found: $context"
 context_abs="$(cd "$context" && pwd)"
 case "$dockerfile" in
   /*) dockerfile_abs="$dockerfile" ;;
@@ -46,20 +46,20 @@ esac
 case "$strategy" in
   auto)
     if [ -f "$dockerfile" ]; then strategy=dockerfile; else strategy=buildpack; fi
-    log "stratégie auto : $strategy"
+    log "auto strategy: $strategy"
     ;;
   dockerfile)
-    [ -f "$dockerfile" ] || die "stratégie dockerfile, mais Dockerfile introuvable : $dockerfile"
+    [ -f "$dockerfile" ] || die "dockerfile strategy, but Dockerfile not found: $dockerfile"
     ;;
   buildpack) ;;
-  *) die "stratégie inconnue : $strategy (auto, dockerfile ou buildpack)" ;;
+  *) die "unknown strategy: $strategy (auto, dockerfile or buildpack)" ;;
 esac
 
 rm -f "$root/image.tar" "$root/image.ref"
 
 if [ "$strategy" = dockerfile ]; then
   need_cmd executor
-  log "kaniko : $dockerfile, contexte $context"
+  log "kaniko: $dockerfile, context $context"
   set --
   if [ -n "$revision" ]; then set -- "--label=org.opencontainers.image.revision=$revision"; fi
   executor \
@@ -69,17 +69,17 @@ if [ "$strategy" = dockerfile ]; then
     --no-push \
     --tar-path="$root/image.tar" \
     "$@"
-  [ -f "$root/image.tar" ] || die "kaniko n'a pas produit image.tar"
-  log "image construite : image.tar"
+  [ -f "$root/image.tar" ] || die "kaniko did not produce image.tar"
+  log "image built: image.tar"
   exit 0
 fi
 
 build_id="$(input build_id)"
 case "$build_id" in
-  *[!A-Za-z0-9_.-]*) die "build_id invalide : $build_id" ;;
+  *[!A-Za-z0-9_.-]*) die "invalid build_id: $build_id" ;;
 esac
 creator="$(command -v creator || echo /cnb/lifecycle/creator)"
-[ -x "$creator" ] || die "lifecycle creator introuvable (image du builder Paketo attendue)"
+[ -x "$creator" ] || die "lifecycle creator not found (Paketo builder image expected)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -89,7 +89,7 @@ registry_auth "$work/docker"
 mkdir -p "$work/platform/env"
 if [ -n "$revision" ]; then printf '%s' "$revision" >"$work/platform/env/BP_OCI_REVISION"; fi
 ref="$DOMESTIK_IMAGE:build-$build_id"
-log "buildpacks : contexte $context, image temporaire $ref"
+log "buildpacks: context $context, temporary image $ref"
 DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$creator" \
   -app="$context_abs" \
   -platform="$work/platform" \
@@ -97,6 +97,6 @@ DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$crea
   -report="$work/report.toml" \
   "$ref"
 digest="$(sed -n 's/^[[:space:]]*digest[[:space:]]*=[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "$work/report.toml" | head -n 1)"
-[ -n "$digest" ] || die "digest absent du rapport de lifecycle ($ref)"
+[ -n "$digest" ] || die "digest missing from the lifecycle report ($ref)"
 printf '%s@%s\n' "$DOMESTIK_IMAGE" "$digest" >"$root/image.ref"
-log "image construite : $DOMESTIK_IMAGE@$digest (image.ref)"
+log "image built: $DOMESTIK_IMAGE@$digest (image.ref)"

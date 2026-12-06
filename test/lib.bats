@@ -24,7 +24,7 @@ lib() {
   lib "die 'raté'; echo jamais"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
-  [ "$stderr" = "[domestik] ERREUR: raté" ]
+  [ "$stderr" = "[domestik] error: raté" ]
 }
 
 @test "need_env fails on a missing variable and names it" {
@@ -58,7 +58,7 @@ lib() {
   # Sans validation du nom, cette charge serait exécutée par l'eval de _value.
   lib 'need_env '"'"'X:-$(touch pwned)}${Y'"'"
   [ "$status" -eq 1 ]
-  contains "$stderr" "nom de variable invalide"
+  contains "$stderr" "invalid variable name"
   [ ! -e pwned ]
 }
 

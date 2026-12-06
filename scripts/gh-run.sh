@@ -19,7 +19,7 @@
 component="${1:-}"
 case "$component" in
   lint | test | build | push | scan | promote | deploy) ;;
-  *) die "composant inconnu : ${component:-?} (lint, test, build, push, scan, promote ou deploy)" ;;
+  *) die "unknown component: ${component:-?} (lint, test, build, push, scan, promote or deploy)" ;;
 esac
 need_cmd docker
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,7 +28,7 @@ workspace="${GITHUB_WORKSPACE:-$(pwd)}"
 . "$root/images.env"
 
 if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
-  log "AVERTISSEMENT: gh-run.sh tourne dans un conteneur : les montages -v $workspace et -v $root désignent des chemins de l'hôte du démon Docker, qui peuvent ne pas exister (runner en mode hôte attendu)"
+  log "warning: gh-run.sh is running inside a container: the -v $workspace and -v $root mounts refer to paths on the Docker daemon host, which may not exist (a host-mode runner is expected)"
 fi
 
 cd "$workspace"
@@ -79,7 +79,7 @@ for name in $(env | grep -oE '^(INPUT|DOMESTIK)_[A-Za-z0-9_]*=' | tr -d = | grep
   [ "$name" = DOMESTIK_OUTPUT ] || set -- "$@" -e "$name"
 done
 
-log "composant $component dans $image"
+log "component $component in $image"
 status=0
 docker run --rm \
   -v "$workspace:/workspace" -w /workspace \
