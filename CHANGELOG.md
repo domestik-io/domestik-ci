@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.1](https://github.com/domestik-io/domestik-ci/compare/v0.2.0...v0.2.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** absolute dockerfile path, python lint without dependency file (DOM-28) ([751a71f](https://github.com/domestik-io/domestik-ci/commit/751a71fa723bb1aafada8e02d7fdc7b914faf968))
+* **ci:** absolute dockerfile path, python lint without dependency file (DOM-28) ([e3cf655](https://github.com/domestik-io/domestik-ci/commit/e3cf655e2a83da6224c2c770869f9123294a22e5))
+* **ci:** doccheck finds every wrapper form and rejects empty sections (DOM-28) ([86af4cf](https://github.com/domestik-io/domestik-ci/commit/86af4cf3ab9b77ed6edde97d2049daa5b207ec18))
+* **ci:** doccheck finds every wrapper form and rejects empty sections (DOM-28) ([3ed2a77](https://github.com/domestik-io/domestik-ci/commit/3ed2a777068c3c1ed1e7650ff8779c80107f71fe))
+* **ci:** gh-run workspace permissions and per-component variables (DOM-28) ([bb30e99](https://github.com/domestik-io/domestik-ci/commit/bb30e99bbc631fc319ddb30d807909efdfe21f6c))
+* **ci:** gh-run workspace permissions and per-component variables (DOM-28) ([21a33db](https://github.com/domestik-io/domestik-ci/commit/21a33db3110239b489a607abd6ad1d3a35785282))
+
 ## [0.2.0](https://github.com/domestik-io/domestik-ci/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
