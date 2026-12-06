@@ -28,7 +28,7 @@ setup() {
   run_script lint
   [ "$status" -eq 0 ]
   [ ! -s "$CALLS" ]
-  [[ "$stderr" == *"aucun linter"* ]]
+  contains "$stderr" "aucun linter"
 }
 
 @test "lint go runs go vet" {
@@ -49,8 +49,8 @@ setup() {
   touch composer.json
   COMPOSER_SCRIPTS=test run_script lint
   [ "$status" -eq 0 ]
-  ! called '^composer run-script lint$'
-  [[ "$stderr" == *"aucun linter"* ]]
+  not_called '^composer run-script lint$'
+  contains "$stderr" "aucun linter"
 }
 
 @test "lint script input overrides default" {

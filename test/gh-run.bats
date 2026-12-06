@@ -33,7 +33,7 @@ image_of() {
   called " -e INPUT_TAG "
   called " -e DOMESTIK_REGISTRY_PASSWORD "
   called " -e DOMESTIK_IMAGE "
-  ! grep -q s3cr3t "$CALLS"
+  excludes "$(cat "$CALLS")" s3cr3t
 }
 
 @test "gh-run copies the component outputs to GITHUB_OUTPUT" {
@@ -73,5 +73,5 @@ image_of() {
 @test "gh-run rejects an unknown component" {
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" deploy
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *deploy* ]]
+  contains "$stderr" "deploy"
 }
