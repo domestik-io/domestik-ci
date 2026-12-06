@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/domestik-io/domestik-ci/compare/v0.2.1...v0.3.0) (2026-12-06)
+
+
+### Features
+
+* **ci:** deploy skips revisions older than the deployed one (DOM-29) ([6fe7f85](https://github.com/domestik-io/domestik-ci/commit/6fe7f85031f9b1acfcf7807031de08c6244e2afa))
+* **ci:** promote and deploy components (DOM-29) ([e6c8df0](https://github.com/domestik-io/domestik-ci/commit/e6c8df09985ef0bdc3403822e7efbfb32095417e))
+* **ci:** promote and deploy components (DOM-29) ([3f61946](https://github.com/domestik-io/domestik-ci/commit/3f6194627fd3119d5bbb78cc283ca27f6aaeaa39))
+
+
+### Bug Fixes
+
+* **ci:** deploy guard works on GitHub, validates deployed image, reports git errors (DOM-29) ([3aa0caf](https://github.com/domestik-io/domestik-ci/commit/3aa0caf83f3a156b6e7b7d292930c301ef378bab))
+* **ci:** deploy waits for promote, label wins in promote, no retry on remote rejection (DOM-29) ([601efd1](https://github.com/domestik-io/domestik-ci/commit/601efd1efb9e2247a0da9fe1781736b0a3247b15))
+* **ci:** explicit if for shellcheck 0.9 (DOM-29) ([e7edd9a](https://github.com/domestik-io/domestik-ci/commit/e7edd9a6ed6a6f3858ac374c66933299026e39b4))
+
 ## [0.2.1](https://github.com/domestik-io/domestik-ci/compare/v0.2.0...v0.2.1) (2026-12-06)
 
 
