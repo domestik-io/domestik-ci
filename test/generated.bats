@@ -38,5 +38,5 @@ extract() {
   extract push
   run --separate-stderr $SH "$BATS_TEST_TMPDIR/push.sh"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"[domestik] ERREUR:"* ]]
+  contains "$stderr" "[domestik] ERREUR:"
 }

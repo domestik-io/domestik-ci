@@ -68,5 +68,5 @@ setup() {
 @test "test rejects an unknown stack" {
   INPUT_STACK=ruby run_script test
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *ruby* ]]
+  contains "$stderr" "ruby"
 }

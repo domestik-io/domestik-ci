@@ -47,3 +47,35 @@ run_script() {
 called() {
   grep -Eq -- "$1" "$CALLS"
 }
+
+# Assertions sûres partout. bash ignore set -e pour une commande niée par « ! », et bash 3.2
+# (macOS) l'ignore aussi pour [[ ]] : ces formes ne font échouer un test que placées en dernier.
+# Les tests n'utilisent donc ni « ! » en tête de ligne ni [[ ]] (vérifié par make bats-lint),
+# mais ces fonctions, qui renvoient un code d'erreur et font échouer le test où qu'elles soient.
+
+# not_called PATTERN : échoue si une ligne de $CALLS correspond à l'expression régulière étendue.
+not_called() {
+  if grep -Eq -- "$1" "$CALLS"; then
+    printf 'appel inattendu (%s) :\n%s\n' "$1" "$(cat "$CALLS")" >&2
+    return 1
+  fi
+}
+
+# contains TEXTE MORCEAU : échoue si TEXTE ne contient pas MORCEAU (comparaison littérale).
+contains() {
+  case "$1" in
+    *"$2"*) return 0 ;;
+  esac
+  printf 'attendu : « %s » dans :\n%s\n' "$2" "$1" >&2
+  return 1
+}
+
+# excludes TEXTE MORCEAU : échoue si TEXTE contient MORCEAU (comparaison littérale).
+excludes() {
+  case "$1" in
+    *"$2"*)
+      printf 'inattendu : « %s » dans :\n%s\n' "$2" "$1" >&2
+      return 1
+      ;;
+  esac
+}

@@ -37,11 +37,11 @@ CLEAN='{"vulnerabilities":[]}'
   start_harbor "$CRITICAL_FIXABLE"
   run_script scan
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *CVE-1* ]]
+  contains "$stderr" "CVE-1"
   : >"$BATS_TEST_TMPDIR/port"; kill "$HARBOR_PID"; start_harbor "$CRITICAL_FIXABLE"
   INPUT_BLOCK_ON=critical run_script scan
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *CVE-1* ]]
+  contains "$stderr" "CVE-1"
 }
 
 @test "scan triggers the scan, waits for it, then reads the report" {
@@ -58,7 +58,7 @@ CLEAN='{"vulnerabilities":[]}'
   start_harbor "$CRITICAL_UNFIXED"
   INPUT_BLOCK_ON=critical run_script scan
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *CVE-3* ]]
+  contains "$stderr" "CVE-3"
 }
 
 @test "scan double-encodes a nested repository name" {
@@ -73,15 +73,15 @@ CLEAN='{"vulnerabilities":[]}'
   start_harbor "$CLEAN" --scan-status 403
   run_script scan
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *AVERTISSEMENT* ]]
-  [[ "$stderr" == *403* ]]
+  contains "$stderr" "AVERTISSEMENT"
+  contains "$stderr" "403"
 }
 
 @test "scan errors fail when blocking" {
   start_harbor "$CLEAN" --scan-status 403
   INPUT_BLOCK_ON=critical run_script scan
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *403* ]]
+  contains "$stderr" "403"
 }
 
 @test "scan rejects an invalid digest or block_on" {
@@ -89,11 +89,12 @@ CLEAN='{"vulnerabilities":[]}'
   [ "$status" -eq 1 ]
   INPUT_BLOCK_ON=high run_script scan
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *high* ]]
+  contains "$stderr" "high"
 }
 
 @test "scan never prints the registry password" {
   start_harbor "$CRITICAL_FIXABLE"
   run_script scan
-  [[ "$output$stderr" != *s3cr3t* ]]
+  [ "$status" -eq 0 ]
+  excludes "$output$stderr" "s3cr3t"
 }

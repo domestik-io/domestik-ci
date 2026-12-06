@@ -22,7 +22,7 @@ setup() {
   called "^executor .*--context=dir://$WORK( |$)"
   called "^executor .*--dockerfile=$WORK/Dockerfile( |$)"
   called "^executor .*--destination=$DOMESTIK_IMAGE:build( |$)"
-  ! called '^creator'
+  not_called '^creator'
   [ -f image.tar ]
   [ ! -e image.ref ]
 }
@@ -33,7 +33,7 @@ setup() {
   [ "$status" -eq 0 ]
   called "^creator .*-app=$WORK( |$)"
   called "^creator .* $DOMESTIK_IMAGE:build-42$"
-  ! called '^executor'
+  not_called '^executor'
   [ "$(cat image.ref)" = "$DOMESTIK_IMAGE@sha256:$(printf '%064d' 7)" ]
   [ ! -e image.tar ]
 }
@@ -41,13 +41,13 @@ setup() {
 @test "build buildpack never prints the registry password" {
   INPUT_BUILD_ID=42 run_script build
   [ "$status" -eq 0 ]
-  [[ "$output$stderr$(cat "$CALLS")" != *s3cr3t* ]]
+  excludes "$output$stderr$(cat "$CALLS")" "s3cr3t"
 }
 
 @test "build buildpack requires a build id" {
   run_script build
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *build_id* ]]
+  contains "$stderr" "build_id"
 }
 
 @test "build honours context, dockerfile and strategy inputs" {
@@ -63,13 +63,13 @@ setup() {
   INPUT_STRATEGY=buildpack INPUT_BUILD_ID=7 run_script build
   [ "$status" -eq 0 ]
   called '^creator'
-  ! called '^executor'
+  not_called '^executor'
 }
 
 @test "build strategy dockerfile fails without a Dockerfile" {
   INPUT_STRATEGY=dockerfile run_script build
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *Dockerfile* ]]
+  contains "$stderr" "Dockerfile"
 }
 
 @test "build replaces a stale output of the other strategy" {
@@ -82,5 +82,5 @@ setup() {
 @test "build rejects an unknown strategy" {
   INPUT_STRATEGY=docker run_script build
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *docker* ]]
+  contains "$stderr" "docker"
 }

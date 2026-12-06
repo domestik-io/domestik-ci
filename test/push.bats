@@ -33,7 +33,7 @@ setup() {
   INPUT_TAG=dev-1234abcd run_script push
   [ "$status" -eq 0 ]
   digest=$(crane digest "$DOMESTIK_IMAGE:dev-1234abcd")
-  [[ "$digest" == sha256:* ]]
+  [ "${digest#sha256:}" != "$digest" ]
   [ "$(cat out)" = "digest=$digest" ]
   [ "$output" = "$digest" ]
 }
@@ -59,17 +59,17 @@ setup() {
   rm image.tar
   INPUT_TAG=dev-1 run_script push
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *image.tar* ]]
+  contains "$stderr" "image.tar"
 }
 
 @test "push rejects an invalid tag" {
   INPUT_TAG='bad tag' run_script push
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *tag* ]]
+  contains "$stderr" "tag"
 }
 
 @test "push never prints the registry password" {
   INPUT_TAG=dev-2 run_script push
   [ "$status" -eq 0 ]
-  [[ "$output$stderr" != *s3cr3t* ]]
+  excludes "$output$stderr" "s3cr3t"
 }

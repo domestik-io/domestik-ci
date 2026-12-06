@@ -30,21 +30,21 @@ lib() {
 @test "need_env fails on a missing variable and names it" {
   lib "need_env DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"DOMESTIK_IMAGE"* ]]
+  contains "$stderr" "DOMESTIK_IMAGE"
 }
 
 @test "need_env fails on an empty variable" {
   DOMESTIK_IMAGE= lib "need_env DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"DOMESTIK_IMAGE"* ]]
+  contains "$stderr" "DOMESTIK_IMAGE"
 }
 
 @test "need_env never prints the value of a variable" {
   export DOMESTIK_REGISTRY_PASSWORD=s3cr3t
   lib "need_env DOMESTIK_REGISTRY_PASSWORD DOMESTIK_IMAGE"
   [ "$status" -eq 1 ]
-  [[ "$stderr" != *"s3cr3t"* ]]
-  [[ "$output" != *"s3cr3t"* ]]
+  excludes "$stderr" "s3cr3t"
+  excludes "$output" "s3cr3t"
 }
 
 @test "need_env succeeds when every variable is set" {
@@ -55,29 +55,31 @@ lib() {
 }
 
 @test "need_env rejects an invalid variable name" {
-  lib 'need_env "X; echo pwned"'
+  # Sans validation du nom, cette charge serait exécutée par l'eval de _value.
+  lib 'need_env '"'"'X:-$(touch pwned)}${Y'"'"
   [ "$status" -eq 1 ]
-  [[ "$output" != *pwned* ]]
+  contains "$stderr" "nom de variable invalide"
+  [ ! -e pwned ]
 }
 
 @test "need_cmd fails on a missing command and names it" {
   lib "need_cmd domestik-outil-absent"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"domestik-outil-absent"* ]]
+  contains "$stderr" "domestik-outil-absent"
 }
 
 @test "lib enables errexit and nounset" {
   lib 'echo "$-"'
   [ "$status" -eq 0 ]
-  [[ "$output" == *e* ]]
-  [[ "$output" == *u* ]]
+  contains "$output" "e"
+  contains "$output" "u"
 }
 
 @test "lib enables pipefail when the shell supports it" {
   if ! $SH -c 'set -o pipefail' 2>/dev/null; then skip "pipefail absent de $SH"; fi
   lib 'false | true; echo jamais'
   [ "$status" -ne 0 ]
-  [[ "$output" != *jamais* ]]
+  excludes "$output" "jamais"
 }
 
 @test "input reads INPUT_<NAME> with a default" {
@@ -90,7 +92,7 @@ lib() {
 @test "input without default fails when the input is empty" {
   lib 'input tag'
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"tag"* ]]
+  contains "$stderr" "tag"
 }
 
 @test "output writes name=value for GitHub by default" {
@@ -127,14 +129,14 @@ lib() {
 @test "detect_stack fails clearly when nothing is recognised" {
   lib "detect_stack"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"stack"* ]]
+  contains "$stderr" "stack"
 }
 
 @test "registry_auth writes a docker config without printing the password" {
   export DOMESTIK_REGISTRY=harbor.example.com DOMESTIK_REGISTRY_USER='robot$p+push' DOMESTIK_REGISTRY_PASSWORD=s3cr3t
   lib "registry_auth '$WORK/docker'"
   [ "$status" -eq 0 ]
-  [[ "$output$stderr" != *s3cr3t* ]]
+  excludes "$output$stderr" "s3cr3t"
   run jq -r '.auths["harbor.example.com"].auth' "$WORK/docker/config.json"
   [ "$(printf '%s' "$output" | base64 -d)" = 'robot$p+push:s3cr3t' ]
   [ "$(ls -l "$WORK/docker/config.json" | cut -c1-10)" = "-rw-------" ]

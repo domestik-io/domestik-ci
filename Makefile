@@ -13,7 +13,7 @@ export GOWORK := off
 # Documents extraits par doccheck (vidés et réécrits à chaque passage), ignorés par git.
 LINT_DIR := .lint
 
-.PHONY: help check generate check-generated shellcheck bats test doccheck lint-gitlab lint-github
+.PHONY: help check generate check-generated shellcheck bats bats-lint test doccheck lint-gitlab lint-github
 
 help: ## Liste les cibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -31,9 +31,16 @@ shellcheck: ## shellcheck sur scripts/*.sh (sh POSIX strict : busybox sh des ima
 	if [ $${#files[@]} -eq 0 ]; then echo "shellcheck : aucun script"; \
 	else shellcheck -x "$${files[@]}" && echo "shellcheck : $${#files[@]} script(s) OK"; fi
 
-bats: ## Tests bats de test/ (DOMESTIK_TEST_SHELL="busybox sh" : shell des images kaniko et crane)
+bats: bats-lint ## Tests bats de test/ (DOMESTIK_TEST_SHELL="busybox sh" : shell des images kaniko et crane)
 	@shopt -s nullglob; files=(test/*.bats); \
 	if [ $${#files[@]} -eq 0 ]; then echo "bats : aucun test"; else bats test/; fi
+
+# « ! cmd » et [[ ]] ne font pas échouer un test bats hors de sa dernière ligne (bash 3.2 pour [[ ]]) :
+# assertions not_called, contains, excludes de test/helpers/common.bash à la place.
+bats-lint: ## Refuse « ! » en tête de ligne et [[ ]] dans les tests bats (assertions sans effet)
+	@if grep -nE '^[[:space:]]*! |\[\[' test/*.bats; then \
+	  echo "bats-lint : assertion sans effet ci-dessus (utiliser not_called, contains ou excludes)"; exit 1; \
+	else echo "bats-lint : OK"; fi
 
 test: ## go vet, gofmt, go mod tidy et tests Go de tools/
 	go vet ./...
