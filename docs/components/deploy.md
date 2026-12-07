@@ -118,6 +118,20 @@ include:
     - if: $CI_COMMIT_TAG
 ```
 
+Le composant unitaire ne déclare **pas** d'`environment:` : GitLab ne peut pas déduire `production` de `env: prod`, et un nom vide casserait le pipeline. Pour rattacher le job à un environnement GitLab, par exemple `production` quand l'opérateur y a posé une protection (GitLab Premium), surchargez le job :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/deploy@1
+    inputs:
+      env: prod
+"domestik:deploy":
+  environment:
+    name: production
+```
+
+Les composants de flow ([gitflow](flow-gitflow.md), [simple](flow-simple.md)) déclarent déjà `dev`, `staging` et `production`.
+
 Voir [le guide de surcharge](../guide-surcharge.md).
 
 ## Compatibilité

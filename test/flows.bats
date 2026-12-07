@@ -176,6 +176,30 @@ blocks() {
   done
 }
 
+@test "flows declare the GitLab environment of each deploy job (dev, staging, production)" {
+  # Le nom `production` est celui de l'environnement protégé que pose l'opérateur (et celui du
+  # workflow GitHub) ; le composant unitaire deploy n'en déclare pas (docs/components/deploy.md).
+  for f in gitflow simple; do
+    t="$ROOT/templates/flow-$f.yml"
+    [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy-dev"].environment.name' "$t")" = dev ]
+    [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy-prod"].environment.name' "$t")" = production ]
+    if [ "$f" = gitflow ]; then
+      [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy-staging"].environment.name' "$t")" = staging ]
+    else
+      [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy-staging"]' "$t")" = null ]
+    fi
+    # Tout job deploy-* a un environnement, du même nom que son suffixe (prod -> production).
+    for j in $(yq 'select(documentIndex == 1) | keys | .[] | select(test("^domestik:deploy-"))' "$t"); do
+      env="${j#domestik:deploy-}"
+      [ "$env" != prod ] || env=production
+      [ "$(yq "select(documentIndex == 1) | .[\"$j\"].environment.name" "$t")" = "$env" ]
+    done
+    # Sur GitHub, l'approbation manuelle de la prod utilise le même environnement.
+    [ "$(yq '.jobs["deploy-prod-manual"].environment' "$ROOT/.github/workflows/$f.yml")" = production ]
+  done
+  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].environment' "$ROOT/templates/deploy.yml")" = null ]
+}
+
 @test "flows skip tag pipelines and duplicate branch pipelines" {
   for f in gitflow simple; do
     t="$ROOT/templates/flow-$f.yml"

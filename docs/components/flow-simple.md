@@ -24,6 +24,7 @@ Fonctionnement :
 Garanties :
 
 - `push` et `promote` ne sont **jamais** dans le même pipeline ; `domestik:push` attend `domestik:test` (et `domestik:lint` dans une MR) : rien n'est publié dans Harbor avant les tests ; les déploiements attendent `domestik:test` et `domestik:scan` (dev) ou `domestik:promote` et `domestik:release-tag` (prod : pas de prod sans tag) ; le tag `vx.y.z` n'est créé qu'après un `promote` réussi ; `domestik:changelog` attend `domestik:deploy-dev` (sur GitHub `test`, `build` et `deploy-dev`) avant de poser le statut de la PR de release.
+- Sur GitLab, les jobs de déploiement déclarent un `environment:` : `domestik:deploy-dev` → `dev`, `domestik:deploy-prod` → `production`. `production` est l'environnement que l'opérateur Domestik protège (GitLab Premium) quand la prod est en approbation manuelle : sans ce nom, la protection n'aurait aucun effet. Sur GitHub, `deploy-prod-manual` utilise le même environnement `production`.
 - Un déploiement à la fois par environnement ; `deploy` refuse une révision plus ancienne que celle en place.
 - Pas de pipeline de tag ; sur GitLab, une branche dont la MR est ouverte n'a que le pipeline de MR, et la branche `domestik/release` n'a que le sien.
 

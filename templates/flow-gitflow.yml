@@ -2100,6 +2100,8 @@ workflow:
     name: "alpine:3.22"
     entrypoint: [""]
   resource_group: domestik-deploy-dev
+  environment:
+    name: dev
   needs:
     - job: "domestik:test"
     - job: "domestik:scan"
@@ -2560,6 +2562,8 @@ workflow:
     name: "alpine:3.22"
     entrypoint: [""]
   resource_group: domestik-deploy-staging
+  environment:
+    name: staging
   needs:
     - job: "domestik:test"
     - job: "domestik:scan"
@@ -4878,6 +4882,8 @@ workflow:
     name: "alpine:3.22"
     entrypoint: [""]
   resource_group: domestik-deploy-prod
+  environment:
+    name: production
   # Pas de prod sans tag : deploy-prod attend aussi release-tag.
   needs:
     - job: "domestik:release-version"
