@@ -1,0 +1,38 @@
+# Source du composant changelog (voir tools/gentemplates) : CHANGELOG.md tenu par git-cliff.
+spec:
+  description: "Tient CHANGELOG.md à jour depuis les Conventional Commits : sur la branche de release (gitflow) ou dans la MR de release domestik/release -> main (simple). Documentation : docs/components/changelog.md"
+  inputs:
+    stage:
+      default: deploy
+      description: Stage du job domestik:changelog.
+    mode:
+      options: [gitflow, simple, check]
+      description: "gitflow : met à jour CHANGELOG.md sur la branche release/x.y.z ou hotfix/x.y.z ; simple : calcule la version suivante et ouvre ou met à jour la MR domestik/release ; check : échoue si la MR change autre chose que CHANGELOG.md."
+    target:
+      default: main
+      description: Branche cible de la MR de release (simple).
+    config:
+      default: ""
+      description: Configuration git-cliff du dépôt ; vide pour cliff.toml s'il existe, sinon celle du composant.
+---
+"domestik:changelog":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "@@image ALPINE@@"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: $[[ inputs.mode ]]
+    INPUT_BRANCH: $CI_COMMIT_BRANCH
+    INPUT_TARGET: $[[ inputs.target ]]
+    INPUT_CONFIG: $[[ inputs.config ]]
+    # check : base de la MR (vide hors MR : HEAD^1).
+    INPUT_BASE: $CI_MERGE_REQUEST_DIFF_BASE_SHA
+    # Historique complet et tags : commits depuis le dernier tag v*.
+    GIT_DEPTH: "0"
+    DOMESTIK_OUTPUT: changelog.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  script:
+    - "@@script changelog@@"
+  artifacts:
+    reports:
+      dotenv: changelog.env

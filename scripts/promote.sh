@@ -4,31 +4,122 @@
 # release, par digest et sans reconstruire, après avoir vérifié que le code n'a pas changé.
 #
 # Entrées :
-#   candidate_tag     tag de l'image validée (ex. 1.4.0-rc.3, dev-1234abcd), obligatoire
-#   release_tag       tag de release (ex. 1.4.0), obligatoire
+#   candidate_tag     tag de l'image validée (ex. 1.4.0-rc.3, dev-1234abcd) ; obligatoire sans
+#                     candidate_from
+#   candidate_from    calcul du candidat, au lieu de candidate_tag (flows) :
+#                       rc      le plus grand <release_tag>-rc.<n> du registre (tri numérique sur n,
+#                               crane ls) construit depuis la branche de release fusionnée. HEAD
+#                               commit de merge : son label de révision est un ancêtre (ou égal) de
+#                               la tête de cette branche (HEAD^2). Sinon (squash, rebase,
+#                               fast-forward) : le code de sa révision est identique à HEAD, hors
+#                               CHANGELOG.md. Les autres rc du même numéro sont ignorés (Gitflow)
+#                       parent  dev-<8 premiers caractères de la base de la branche de release> :
+#                               HEAD^2^1 (premier parent de la branche domestik/release fusionnée),
+#                               HEAD^1 sans merge commit (squash, fast-forward). C'est l'image du
+#                               merge de travail sur main d'où la MR de release est partie ; si main
+#                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple)
+#   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
+#                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
+#                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
+#                     sorties digest et tag vides
 #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
 #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
 #                     valeur qui le contredit fait échouer le composant.
 # Règle : git diff --name-only <commit candidat> HEAD ne doit contenir que CHANGELOG.md. Sinon le
 # composant échoue : on ne reconstruit jamais entre la validation et la prod.
-# Sortie : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST).
+# Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
+# tag de release dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
 # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD.
 # Outils : crane, git (installés avec apk s'ils manquent, dans l'image alpine du job).
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
+if [ -z "${INPUT_RELEASE_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+  log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to promote"
+  # Sorties vides : le dotenv existe toujours (GitLab ne manque jamais l'artifact).
+  output digest ""
+  output tag ""
+  exit 0
+fi
 need_env DOMESTIK_IMAGE
-candidate_tag="$(input candidate_tag)"
-release_tag="$(input release_tag)"
+candidate_tag="$(input candidate_tag "")"
+candidate_from="$(input candidate_from "")"
+release_tag="$(input release_tag "${DOMESTIK_VERSION:-}")"
 commit="$(input candidate_commit "")"
-valid_tag "$candidate_tag"
 valid_tag "$release_tag"
+case "$candidate_from:$candidate_tag" in
+  :) die "input candidate_tag or candidate_from is required" ;;
+  ?*:?*) die "set candidate_tag or candidate_from, not both" ;;
+  rc:* | parent:* | :*) ;;
+  *) die "unknown candidate_from: $candidate_from (rc or parent)" ;;
+esac
+if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
 ensure_pkgs crane git
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 registry_auth "$work/docker"
 export DOCKER_CONFIG="$work/docker"
+# Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
+trust_cwd
+
+# revision IMAGE : label org.opencontainers.image.revision de IMAGE (vide s'il n'y en a pas).
+revision() {
+  crane config "$1" >"$work/config.json" </dev/null || die "cannot read the configuration of image $1"
+  tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p'
+}
+
+case "$candidate_from" in
+  rc)
+    crane ls "$DOMESTIK_IMAGE" >"$work/tags" 2>"$work/err" || die "cannot list the tags of $DOMESTIK_IMAGE ($(head -c 300 "$work/err"))"
+    prefix="$release_tag-rc."
+    # Numéros des rc de la release, du plus grand au plus petit.
+    while IFS= read -r t; do
+      case "$t" in "$prefix"*) ;; *) continue ;; esac
+      n="${t#"$prefix"}"
+      case "$n" in '' | *[!0-9]*) continue ;; esac
+      printf '%s\n' "$n"
+    done <"$work/tags" | sort -rn >"$work/rcs"
+    [ -s "$work/rcs" ] || die "no $release_tag-rc.<n> image in $DOMESTIK_IMAGE: was the release/$release_tag or hotfix/$release_tag branch built?"
+    # Merge commit : tête de la branche fusionnée (HEAD^2), dont le rc doit être un ancêtre. Squash,
+    # rebase, fast-forward : pas de second parent, le rc doit avoir le code de HEAD.
+    merged="$(git rev-parse --verify -q 'HEAD^2' || true)"
+    candidate_tag=
+    while IFS= read -r n; do
+      rev="$(revision "$DOMESTIK_IMAGE:$prefix$n")" || exit 1
+      # Révision absente du clone (branche de release supprimée après un squash ou un rebase) :
+      # la forge la sert encore (refs/merge-requests/*, refs/pull/*) ; échec du fetch : rc ignoré.
+      case "$rev" in *[!0-9a-f]*) rev= ;; esac
+      if [ -n "$rev" ] && ! git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
+        log "revision $rev of $prefix$n not in the clone, fetching it"
+        git fetch --quiet --no-tags --depth=1 origin "$rev" </dev/null >&2 || log "cannot fetch $rev"
+      fi
+      if [ -n "$rev" ] && git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
+        if [ -n "$merged" ]; then
+          if git merge-base --is-ancestor "$rev" "$merged" </dev/null; then candidate_tag="$prefix$n"; break; fi
+        elif git diff --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
+          candidate_tag="$prefix$n"
+          break
+        fi
+      fi
+      if [ -n "$merged" ]; then
+        log "skipping $prefix$n: built from ${rev:-an unknown commit}, not from the merged release branch ($merged)"
+      else
+        log "skipping $prefix$n: built from ${rev:-an unknown commit}, whose code differs from HEAD"
+      fi
+    done <"$work/rcs"
+    [ -n "$candidate_tag" ] || die "no $release_tag-rc.<n> image built from the merged release branch (${merged:-code of HEAD}): build the release branch again"
+    ;;
+  parent)
+    # Base de la branche de release : premier parent de la branche fusionnée (merge commit), sinon
+    # premier parent de HEAD (squash, fast-forward).
+    base="$(git rev-parse --verify -q 'HEAD^2^1' || git rev-parse --verify -q 'HEAD^1')" \
+      || die "HEAD has no parent commit: cannot find the image the release merge request started from"
+    candidate_tag="dev-$(printf '%s' "$base" | cut -c1-8)"
+    ;;
+esac
+valid_tag "$candidate_tag"
+log "candidate: $candidate_tag"
 src="$DOMESTIK_IMAGE:$candidate_tag"
 dst="$DOMESTIK_IMAGE:$release_tag"
 
@@ -37,8 +128,7 @@ valid_digest "$digest"
 
 # Le label de l'image fait foi : candidate_commit ne sert que si l'image n'en a pas, et ne peut
 # jamais le contredire (sinon une entrée mal câblée désactiverait la vérification du code).
-crane config "$DOMESTIK_IMAGE@$digest" >"$work/config.json" || die "cannot read the configuration of image $src"
-label="$(tr -d ' \n' <"$work/config.json" | sed -n 's/.*"org\.opencontainers\.image\.revision":"\([0-9a-f]*\)".*/\1/p')"
+label="$(revision "$DOMESTIK_IMAGE@$digest")" || exit 1
 if [ -n "$label" ] && [ -n "$commit" ]; then
   # Égaux si l'un est le préfixe de l'autre (SHA court ou complet).
   _n="${#label}"
@@ -54,8 +144,6 @@ case "$commit" in
 esac
 [ "${#commit}" -ge 7 ] || die "invalid candidate commit: $commit"
 
-# Le dépôt peut appartenir à un autre utilisateur que celui du conteneur (GitHub : docker run).
-trust_cwd
 if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
   log "candidate commit $commit not in the clone, fetching it"
   git fetch --quiet --no-tags --depth=1 origin "$commit" >&2 || die "candidate commit $commit not found in the repository"
@@ -82,4 +170,5 @@ else
   log "promoted: $dst ($digest)"
 fi
 output digest "$digest"
+output tag "$release_tag"
 printf '%s\n' "$digest"

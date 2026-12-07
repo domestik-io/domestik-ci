@@ -12,6 +12,7 @@ Sur GitLab, le job déclare `needs` sur `domestik:promote` et `domestik:push`, t
 
 Cas sans commit, qui réussissent (code 0) :
 
+- `DOMESTIK_RELEASE=false` (sortie de `release-tag` : merge sur `main` qui n'est pas une release) et pas d'entrée `tag` : rien à déployer ;
 - le dossier `envs/<env>/` n'existe pas dans le repo de config (pas d'environnement `staging`, par exemple) : un message l'explique ;
 - `image.yaml` contient déjà ce tag et ce digest.
 
@@ -23,7 +24,7 @@ Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:deploy`. |
 | `env` | string | obligatoire | Environnement : dossier `envs/<env>/` du repo de config (minuscules, chiffres, tirets). |
-| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. |
+| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
 | `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire | Digest (`sha256:…`) de l'image déployée. |
 
 ## Sorties

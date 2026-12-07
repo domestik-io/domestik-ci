@@ -1,0 +1,330 @@
+# Flow Gitflow pour GitHub : workflow réutilisable, appelé par .github/workflows/domestik.yml du
+# client (job « domestik », d'où le check requis « domestik / status »). Même découpage que le
+# composant GitLab flow-gitflow (tableau 7.1 de la spec) :
+#
+#   push feature/*            branch-rules, lint, test, build de contrôle (sans push)
+#   pull_request              branch-rules, lint, test, build + push build-<run> + scan
+#   push develop              branch-rules, test, build + push dev-<sha> + scan, deploy-dev
+#   push release/*, hotfix/*  branch-rules, test, build + push x.y.z-rc.<n> + scan, deploy-staging,
+#                             changelog
+#   push main (merge)         branch-rules, release (release-version, promote du dernier rc de la
+#                             branche fusionnée, release-tag), deploy-prod (ou deploy-prod-manual,
+#                             environnement production) ; hors release (domestik/ci-*) : release
+#                             s'arrête après release-version, pas de deploy-prod
+#   toujours                  status
+#
+# push et promote ne sont jamais dans le même run ; build (et donc push) attend test et lint, les
+# deploy attendent test et build (scan). Les actions du catalogue sont référencées en @v1 (tag
+# flottant de la version majeure, déplacé à chaque release du catalogue).
+# Documentation : docs/components/flow-gitflow.md
+name: domestik gitflow
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: "Stack du dépôt : auto (détection), node, python, php ou go."
+        type: string
+        default: auto
+      prod_approval:
+        description: "auto, ou manual : le déploiement en prod passe par l'environnement production (approbation)."
+        type: string
+        default: auto
+    secrets:
+      DOMESTIK_REGISTRY_USER:
+        required: false
+      DOMESTIK_REGISTRY_PASSWORD:
+        required: false
+      DOMESTIK_CONFIG_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  branch-rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: domestik-io/domestik-ci/actions/branch-rules@v1
+        with:
+          flow: gitflow
+
+  lint:
+    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'feature/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/lint@v1
+        with:
+          stack: ${{ inputs.stack }}
+
+  test:
+    if: >-
+      github.event_name == 'pull_request' || github.ref_name == 'develop' ||
+      startsWith(github.ref_name, 'feature/') || startsWith(github.ref_name, 'release/') ||
+      startsWith(github.ref_name, 'hotfix/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/test@v1
+        with:
+          stack: ${{ inputs.stack }}
+
+  # build, push et scan dans un même job : l'image construite (image.tar) reste sur le runner. Rien
+  # n'est publié dans le registre avant que test (et lint, s'il tourne) passe.
+  build:
+    needs: [lint, test]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.lint.result == 'success' || needs.lint.result == 'skipped') &&
+      (github.event_name == 'pull_request' || github.ref_name == 'develop' ||
+      startsWith(github.ref_name, 'feature/') || startsWith(github.ref_name, 'release/') ||
+      startsWith(github.ref_name, 'hotfix/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/build@v1
+      # PR : tag temporaire build-<run> (scan Harbor, nettoyé par la rétention) ; develop :
+      # dev-<sha court> ; release/hotfix : x.y.z-rc.<numéro du run>.
+      - id: tag
+        if: >-
+          github.event_name == 'pull_request' || github.ref_name == 'develop' ||
+          startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then tag="build-$RUN_ID"
+          elif [ "$BRANCH" = develop ]; then tag="dev-${GITHUB_SHA::8}"
+          else tag="${BRANCH#*/}-rc.$RUN_NUMBER"; fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+      - id: push
+        if: >-
+          github.event_name == 'pull_request' || github.ref_name == 'develop' ||
+          startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')
+        uses: domestik-io/domestik-ci/actions/push@v1
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+      - id: scan
+        if: >-
+          github.event_name == 'pull_request' || github.ref_name == 'develop' ||
+          startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')
+        uses: domestik-io/domestik-ci/actions/scan@v1
+        with:
+          digest: ${{ steps.push.outputs.digest }}
+
+  deploy-dev:
+    if: github.event_name == 'push' && github.ref_name == 'develop'
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: domestik-deploy-dev
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      # Historique complet : deploy refuse une révision plus ancienne que celle en place.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: dev
+          tag: ${{ needs.build.outputs.tag }}
+          digest: ${{ needs.build.outputs.digest }}
+
+  # Sans env staging dans le repo de config, deploy ne fait rien : ajouter l'env plus tard ne
+  # demande aucun changement du fichier CI.
+  deploy-staging:
+    if: >-
+      github.event_name == 'push' &&
+      (startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/'))
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: domestik-deploy-staging
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: staging
+          tag: ${{ needs.build.outputs.tag }}
+          digest: ${{ needs.build.outputs.digest }}
+
+  # CHANGELOG.md de la branche de release, poussé avec github.token : ce push ne déclenche aucun
+  # run (limite GitHub), le job pose donc lui-même le statut « domestik / status » sur le commit
+  # (qui ne change que CHANGELOG.md) pour que la PR release -> main garde son check requis. Il ne
+  # tourne qu'après tous les jobs qui valident le commit parent (test, build + push + scan,
+  # deploy-staging) : un rc en échec ne reçoit jamais ce statut.
+  changelog:
+    if: >-
+      github.event_name == 'push' &&
+      (startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/'))
+    needs: [test, build, deploy-staging]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/changelog@v1
+        with:
+          mode: gitflow
+
+  # Merge sur main : version (branche release/* ou hotfix/* fusionnée) et tag libre, puis le dernier
+  # rc de la branche fusionnée publié en x.y.z, puis le tag vx.y.z. Merge d'une branche de
+  # l'opérateur (domestik/ci-setup, domestik/ci-flow) : release=false, rien de plus.
+  release:
+    if: github.event_name == 'push' && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    outputs:
+      release: ${{ steps.release-version.outputs.release }}
+      tag: ${{ steps.promote.outputs.tag }}
+      digest: ${{ steps.promote.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release-version
+        uses: domestik-io/domestik-ci/actions/release-tag@v1
+        with:
+          mode: gitflow
+          create: "false"
+      - id: promote
+        if: steps.release-version.outputs.release == 'true'
+        uses: domestik-io/domestik-ci/actions/promote@v1
+        with:
+          candidate_from: rc
+          release_tag: ${{ steps.release-version.outputs.version }}
+      - id: release-tag
+        if: steps.release-version.outputs.release == 'true'
+        uses: domestik-io/domestik-ci/actions/release-tag@v1
+        with:
+          mode: gitflow
+
+  deploy-prod:
+    if: needs.release.outputs.release == 'true' && inputs.prod_approval != 'manual'
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: domestik-deploy-prod
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: prod
+          tag: ${{ needs.release.outputs.tag }}
+          digest: ${{ needs.release.outputs.digest }}
+
+  # prod_approval: manual : l'environnement production porte la règle d'approbation (posée par
+  # l'opérateur) ; le job attend qu'un relecteur l'approuve.
+  deploy-prod-manual:
+    if: needs.release.outputs.release == 'true' && inputs.prod_approval == 'manual'
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: domestik-deploy-prod
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: prod
+          tag: ${{ needs.release.outputs.tag }}
+          digest: ${{ needs.release.outputs.digest }}
+
+  # Check requis unique : « domestik / status » (job « domestik » du fichier du client). Échoue si
+  # un job a échoué ou a été annulé ; les jobs sautés par le flow ne comptent pas.
+  status:
+    if: always()
+    needs: [branch-rules, lint, test, build, deploy-dev, deploy-staging, changelog, release, deploy-prod, deploy-prod-manual]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            case "$r" in
+              success | skipped) ;;
+              *) echo "[domestik] a job did not succeed: $RESULTS"; exit 1 ;;
+            esac
+          done
+          echo "[domestik] every job of the run succeeded"

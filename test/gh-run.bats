@@ -131,3 +131,27 @@ image_of() {
   [ "$status" -eq 1 ]
   contains "$stderr" "frobnicate"
 }
+
+@test "gh-run gives changelog and release-tag the release token only" {
+  export DOMESTIK_RELEASE_TOKEN=r3l DOMESTIK_PLATFORM=github DOMESTIK_REGISTRY_PASSWORD=s3cr3t DOMESTIK_CONFIG_TOKEN=t0k3n INPUT_MODE=simple
+  for c in changelog release-tag; do
+    : >"$CALLS"
+    run --separate-stderr $SH "$SCRIPTS/gh-run.sh" "$c"
+    [ "$status" -eq 0 ]
+    called " $(image_of DOMESTIK_ALPINE_IMAGE) $RUN_SH/$c.sh$"
+    called " -e DOMESTIK_RELEASE_TOKEN "
+    called " -e DOMESTIK_PLATFORM "
+    called " -e INPUT_MODE "
+    not_called " -e DOMESTIK_(REGISTRY|CONFIG)"
+    excludes "$(cat "$CALLS")" r3l
+  done
+}
+
+@test "gh-run gives branch-rules no variable but its inputs" {
+  export DOMESTIK_RELEASE_TOKEN=r3l DOMESTIK_REGISTRY_PASSWORD=s3cr3t INPUT_FLOW=gitflow
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" branch-rules
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_ALPINE_IMAGE) $RUN_SH/branch-rules.sh$"
+  called " -e INPUT_FLOW "
+  not_called " -e DOMESTIK_(RELEASE|REGISTRY)"
+}

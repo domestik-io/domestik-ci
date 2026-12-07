@@ -1,0 +1,85 @@
+== push feature/x
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:lint (test, on_success)
+domestik:test (test, on_success)
+domestik / status (.post, on_success)
+== merge request feature/x -> develop
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:lint (test, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik / status (.post, on_success)
+== merge request feature/x -> release/1.0.0
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:lint (test, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik / status (.post, on_success)
+== push develop
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik:deploy-dev (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
+domestik / status (.post, on_success)
+== push release/1.0.0
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik:deploy-staging (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
+domestik:changelog (deploy, on_success) needs [domestik:deploy-staging]
+domestik / status (.post, on_success)
+== push hotfix/1.0.1
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik:deploy-staging (deploy, on_success) needs [domestik:test,domestik:scan,domestik:push]
+domestik:changelog (deploy, on_success) needs [domestik:deploy-staging]
+domestik / status (.post, on_success)
+== merge request release/1.0.0 -> main
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:lint (test, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik / status (.post, on_success)
+== merge release/1.0.0 on main
+domestik:branch-rules (.pre, on_success)
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, on_success) needs [domestik:release-version,domestik:promote,domestik:release-tag]
+domestik / status (.post, on_success)
+== merge release/1.0.0 on main, prod_approval manual
+domestik:branch-rules (.pre, on_success)
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, manual) needs [domestik:release-version,domestik:promote,domestik:release-tag]
+domestik / status (.post, on_success)
+== merge request main -> develop
+domestik:branch-rules (.pre, on_success)
+domestik:build (build, on_success)
+domestik:lint (test, on_success)
+domestik:test (test, on_success)
+domestik:push (test, on_success) needs [domestik:build,domestik:test,domestik:lint]
+domestik:scan (test, on_success) needs [domestik:push]
+domestik / status (.post, on_success)
+== merge domestik/ci-setup on main (not a release)
+domestik:branch-rules (.pre, on_success)
+domestik:release-version (build, on_success)
+domestik:promote (deploy, on_success) needs [domestik:release-version]
+domestik:release-tag (deploy, on_success) needs [domestik:promote]
+domestik:deploy-prod (deploy, on_success) needs [domestik:release-version,domestik:promote,domestik:release-tag]
+domestik / status (.post, on_success)

@@ -16,6 +16,9 @@ env:
   ACTIONLINT_VERSION: v1.7.12
   CHECK_JSONSCHEMA_VERSION: 0.40.0
   CRANE_VERSION: v0.22.1
+  # Même version que celle de l'image des jobs (apk, alpine 3.22).
+  GIT_CLIFF_VERSION: 2.8.0
+  GITLAB_CI_LOCAL_VERSION: 4.77.1
 
 jobs:
   scripts:
@@ -32,12 +35,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # shellcheck, jq, yq et python3 sont préinstallés sur ubuntu-24.04 ; bats et busybox via apt ;
-      # crane (registre local des tests de push) via go install.
-      - name: Install bats, busybox and crane
+      # shellcheck, jq, yq, python3, node et pipx sont préinstallés sur ubuntu-24.04 ; bats et
+      # busybox via apt ; crane (registre local des tests de push) via go install ; git-cliff
+      # (tests de changelog) via pipx ; gitlab-ci-local (golden des flows) via npm.
+      - name: Install bats, busybox, crane, git-cliff and gitlab-ci-local
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq bats busybox
           go install "github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"
+          pipx install "git-cliff==${GIT_CLIFF_VERSION}"
+          npm install -g "gitlab-ci-local@${GITLAB_CI_LOCAL_VERSION}"
 
       - name: Generated GitLab components are up to date
         run: make check-generated

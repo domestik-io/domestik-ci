@@ -18,6 +18,7 @@ Les tags semver (`1.2.3`, `1.2.3-rc.1`) sont immuables dans Harbor : pousser deu
 | Sortie | GitLab | GitHub |
 |---|---|---|
 | digest (`sha256:…`) | variable `DOMESTIK_DIGEST` (artifact dotenv `push.env`), visible des jobs qui ont `needs: domestik:push` | `steps.<id>.outputs.digest` |
+| tag (l'entrée `tag`) | variable `DOMESTIK_TAG` (même artifact), tag par défaut de `deploy` | `steps.<id>.outputs.tag` |
 
 ## Variables et secrets
 

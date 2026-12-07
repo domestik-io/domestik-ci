@@ -3,7 +3,7 @@
 # Lance un composant sur un runner GitHub Actions ou Forgejo Actions : son script, dans la même
 # image de job que sur GitLab (images.env), avec docker run. Appelé par actions/<composant>.
 #
-#   gh-run.sh lint|test|build|push|scan|promote|deploy
+#   gh-run.sh lint|test|build|push|scan|promote|deploy|changelog|release-tag|branch-rules
 #
 # Le dépôt du client ($GITHUB_WORKSPACE) est monté sur /workspace, ce dépôt-ci sur /domestik-ci :
 # gh-run.sh doit donc tourner sur l'hôte du runner, pas dans un conteneur (job « container: »,
@@ -18,8 +18,8 @@
 
 component="${1:-}"
 case "$component" in
-  lint | test | build | push | scan | promote | deploy) ;;
-  *) die "unknown component: ${component:-?} (lint, test, build, push, scan, promote or deploy)" ;;
+  lint | test | build | push | scan | promote | deploy | changelog | release-tag | branch-rules) ;;
+  *) die "unknown component: ${component:-?} (lint, test, build, push, scan, promote, deploy, changelog, release-tag or branch-rules)" ;;
 esac
 need_cmd docker
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,14 +56,17 @@ case "$component" in
     fi
     ;;
   push) image="$DOMESTIK_CRANE_IMAGE" ;;
-  scan | promote | deploy) image="$DOMESTIK_ALPINE_IMAGE" ;;
+  scan | promote | deploy | changelog | release-tag | branch-rules) image="$DOMESTIK_ALPINE_IMAGE" ;;
 esac
 
 out=".domestik-output-$component"
 rm -f "$out"
 # Variables transmises : toutes les INPUT_*, et les DOMESTIK_* dont le composant a besoin.
 case "$component" in
-  lint | test) pass='^INPUT_' ;;
+  lint | test | branch-rules) pass='^INPUT_' ;;
+  # Jeton de release seulement (ni registre, ni repo de config) ; DOMESTIK_PLATFORM=github, posé
+  # par l'action, remplace les variables GITHUB_* qui ne sont pas transmises.
+  changelog | release-tag) pass='^(INPUT_|DOMESTIK_PLATFORM$|DOMESTIK_RELEASE_TOKEN$|DOMESTIK_RELEASE_USER$)' ;;
   build)
     if [ "$image" = "$DOMESTIK_CNB_IMAGE" ]; then
       pass='^(INPUT_|DOMESTIK_IMAGE$|DOMESTIK_REGISTRY$|DOMESTIK_REGISTRY_USER$|DOMESTIK_REGISTRY_PASSWORD$)'

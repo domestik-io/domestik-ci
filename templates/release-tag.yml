@@ -1,0 +1,427 @@
+# Généré par make generate depuis gitlab/release-tag.yml et scripts/release-tag.sh : ne pas modifier ici.
+# Source du composant release-tag (voir tools/gentemplates) : tag vx.y.z du merge de release.
+spec:
+  description: "Version de la release du merge sur main (branche fusionnée en gitflow, CHANGELOG.md en simple) et tag Git vx.y.z. Documentation : docs/components/release-tag.md"
+  inputs:
+    stage:
+      default: build
+      description: Stage du job domestik:release-tag.
+    mode:
+      options: [gitflow, simple]
+      description: "gitflow : version = branche release/x.y.z ou hotfix/x.y.z fusionnée ; simple : première entrée ## [x.y.z] de CHANGELOG.md."
+    create:
+      default: "true"
+      options: ["true", "false"]
+      description: "true : crée le tag ; false : calcule la version et vérifie que le tag est libre (avant promote)."
+---
+"domestik:release-tag":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  variables:
+    INPUT_MODE: $[[ inputs.mode ]]
+    INPUT_SHA: $CI_COMMIT_SHA
+    INPUT_CREATE: "$[[ inputs.create ]]"
+    DOMESTIK_OUTPUT: release-tag.env
+    DOMESTIK_OUTPUT_FORMAT: dotenv
+  script:
+    - |
+      # Composant release-tag : version de la release du commit sur main, et tag Git vx.y.z.
+      #
+      # Entrées :
+      #   mode        gitflow|simple, obligatoire
+      #     gitflow   version = branche source de la MR/PR fusionnée (release/x.y.z ou hotfix/x.y.z),
+      #               lue par l'API (GitLab : commits/:sha/merge_requests ; GitHub : commits/:sha/pulls),
+      #               à défaut dans le message du commit de merge (« Merge branch 'release/1.4.0' … »,
+      #               « Merge pull request #12 from owner/release/1.4.0 »). Aucune branche de release
+      #               fusionnée (merge des branches d'opérateur domestik/ci-setup, domestik/ci-flow) :
+      #               pas de release, code 0, sortie release=false sans version ; si l'API n'a pas pu être
+      #               lue, échec (impossible de savoir)
+      #     simple    version = première entrée « ## [x.y.z] » de CHANGELOG.md (écrite par changelog)
+      #   sha         commit à taguer (GitLab $CI_COMMIT_SHA, GitHub github.sha), obligatoire
+      #   create      true (défaut) : crée le tag ; false : calcule et contrôle seulement (job
+      #               domestik:release-version des flows, avant promote ; le tag est créé après)
+      #   repository  GitHub seulement : owner/repo (github.repository)
+      # Tag déjà présent sur ce commit (pipeline relancé) : succès sans rien créer ; sur un autre
+      # commit : échec (les versions sont immuables).
+      # Sorties : version (x.y.z) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_VERSION) ;
+      # release (true ou false, GitLab : DOMESTIK_RELEASE ; promote et deploy ne font rien avec false).
+      # Variables : DOMESTIK_RELEASE_TOKEN (secret : jeton qui crée le tag). GitLab : CI_API_V4_URL,
+      # CI_PROJECT_ID.
+      # Outils : git ; curl et jq (GitLab) ou gh (GitHub), installés avec apk s'ils manquent.
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] error: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "invalid variable name: $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "invalid variable name: $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} is unset or empty"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "command ${_cmd} not found in PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "input $1 is required ($_var is empty)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack not recognized: none of go.mod, composer.json, requirements.txt/pyproject.toml, package.json found (set the stack or script input)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # valid_tag TAG : échoue si TAG n'est pas un tag d'image valide ([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}).
+      valid_tag() {
+        case "$1" in
+          [A-Za-z0-9_]*) ;;
+          *) die "invalid tag: $1" ;;
+        esac
+        case "$1" in
+          *[!A-Za-z0-9_.-]*) die "invalid tag: $1" ;;
+        esac
+        [ "${#1}" -le 128 ] || die "invalid tag (longer than 128 characters)"
+      }
+
+      # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
+      valid_digest() {
+        _hex="${1#sha256:}"
+        case "$1:${#_hex}" in
+          sha256:*:64) ;;
+          *) die "invalid digest: $1" ;;
+        esac
+        case "$_hex" in
+          *[!0-9a-f]*) die "invalid digest: $1" ;;
+        esac
+      }
+
+      # ensure_pkgs COMMANDE[:PAQUET]… : installe avec apk (image alpine des jobs) les commandes
+      # absentes ; PAQUET vaut COMMANDE s'il est omis (gh:github-cli). Ne fait rien hors alpine.
+      # need_cmd vérifie ensuite.
+      ensure_pkgs() {
+        _missing=
+        _cmds=
+        for _spec in "$@"; do
+          _cmd="${_spec%%:*}"
+          _cmds="$_cmds $_cmd"
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing ${_spec#*:}"
+        done
+        if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
+          log "installing$_missing (apk)"
+          apk add --no-cache --quiet $_missing >&2
+        fi
+        need_cmd $_cmds
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "custom command: $1"
+        sh -ec "$1"
+      }
+
+      # trust_cwd : déclare le répertoire courant sûr pour git. Dans le conteneur d'un job GitHub, le
+      # dépôt appartient à l'utilisateur du runner, pas à root : sans cela git refuse toute commande
+      # (« dubious ownership »).
+      trust_cwd() {
+        git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+      }
+
+      # ci_platform : plateforme du job, gitlab ou github. DOMESTIK_PLATFORM l'impose (les actions
+      # GitHub la posent : gh-run.sh ne transmet pas les variables GITHUB_* au conteneur) ; sinon
+      # GITLAB_CI ou GITHUB_ACTIONS.
+      ci_platform() {
+        if [ -n "${DOMESTIK_PLATFORM:-}" ]; then
+          case "$DOMESTIK_PLATFORM" in
+            gitlab | github) echo "$DOMESTIK_PLATFORM" ;;
+            *) die "unknown DOMESTIK_PLATFORM: $DOMESTIK_PLATFORM (gitlab or github)" ;;
+          esac
+        elif [ -n "${GITLAB_CI:-}" ]; then
+          echo gitlab
+        elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+          echo github
+        else
+          die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
+      valid_version() {
+        case "$1" in
+          *.*.*.*) die "invalid version: $1 (x.y.z expected)" ;;
+          *.*.*) ;;
+          *) die "invalid version: $1 (x.y.z expected)" ;;
+        esac
+        _r="${1#*.}"
+        for _part in "${1%%.*}" "${_r%%.*}" "${_r#*.}"; do
+          case "$_part" in
+            '' | *[!0-9]* | 0?*) die "invalid version: $1 (x.y.z expected)" ;;
+          esac
+        done
+      }
+
+      # release_auth DIR : prépare les appels authentifiés avec DOMESTIK_RELEASE_TOKEN (secret).
+      #   GitLab : DIR/curl.cfg (0600), en-tête PRIVATE-TOKEN lu par curl -K ; le jeton n'est jamais
+      #            sur une ligne de commande ;
+      #   GitHub : GH_TOKEN exporté pour gh, GH_HOST si INPUT_SERVER_URL n'est pas github.com.
+      release_auth() {
+        need_env DOMESTIK_RELEASE_TOKEN
+        case "$(ci_platform)" in
+          gitlab)
+            need_env CI_API_V4_URL CI_PROJECT_ID
+            mkdir -p "$1"
+            (
+              umask 077
+              printf 'header = "PRIVATE-TOKEN: %s"\n' "$DOMESTIK_RELEASE_TOKEN" >"$1/curl.cfg"
+            )
+            ;;
+          github)
+            GH_TOKEN="$DOMESTIK_RELEASE_TOKEN"
+            export GH_TOKEN
+            _host="$(printf '%s' "${INPUT_SERVER_URL:-https://github.com}" | sed 's|^[a-z]*://||; s|[:/].*||')"
+            if [ "$_host" != github.com ]; then
+              GH_HOST="$_host"
+              export GH_HOST
+            fi
+            ;;
+        esac
+      }
+
+      # gitlab_api DIR MÉTHODE CHEMIN [FICHIER_JSON] : appel de l'API GitLab du projet
+      # ($CI_API_V4_URL/projects/$CI_PROJECT_ID/CHEMIN) avec DIR/curl.cfg (release_auth). Corps de la
+      # réponse dans DIR/body, code HTTP sur stdout (000 si curl échoue).
+      gitlab_api() {
+        set -- "$1" "$2" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/$3" "${4:-}"
+        if [ -n "$4" ]; then
+          curl -sS -K "$1/curl.cfg" -X "$2" -H 'Content-Type: application/json' --data "@$4" \
+            -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        else
+          curl -sS -K "$1/curl.cfg" -X "$2" -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        fi
+      }
+      # --- fin de scripts/lib.sh ---
+
+      mode="$(input mode)"
+      sha="$(input sha)"
+      create="$(input create true)"
+      case "$mode" in
+        gitflow | simple) ;;
+        *) die "unknown mode: $mode (gitflow or simple)" ;;
+      esac
+      case "$create" in
+        true | false) ;;
+        *) die "invalid create: $create (true or false)" ;;
+      esac
+      case "$sha" in
+        *[!0-9a-f]* | '') die "invalid sha: $sha" ;;
+      esac
+      [ "${#sha}" -eq 40 ] || [ "${#sha}" -eq 64 ] || die "invalid sha: $sha (full commit SHA expected)"
+      platform="$(ci_platform)"
+      if [ "$platform" = gitlab ]; then ensure_pkgs git curl jq; else ensure_pkgs git gh:github-cli; fi
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      trust_cwd
+      release_auth "$work"
+      repository=
+      if [ "$platform" = github ]; then repository="$(input repository)"; fi
+
+      # version_of_branch NOM : x.y.z si NOM est release/x.y.z ou hotfix/x.y.z, rien sinon.
+      version_of_branch() {
+        case "$1" in
+          release/* | hotfix/*) (valid_version "${1#*/}") 2>/dev/null && printf '%s\n' "${1#*/}" ;;
+        esac
+        return 0
+      }
+
+      version=
+      if [ "$mode" = simple ]; then
+        [ -f CHANGELOG.md ] || die "CHANGELOG.md not found: the release merge request must add it (changelog component)"
+        version="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
+        [ -n "$version" ] || die "no ## [x.y.z] entry in CHANGELOG.md: cannot tell which version to release"
+        (valid_version "$version") || die "first CHANGELOG.md entry is not a version: ## [$version]"
+      else
+        # Branche source de la MR/PR fusionnée, par l'API.
+        branches=
+        api=ok
+        if [ "$platform" = gitlab ]; then
+          code="$(gitlab_api "$work" GET "repository/commits/$sha/merge_requests")"
+          case "$code" in
+            2??) branches="$(jq -r '.[] | select(.target_branch == "main" or .target_branch == null) | .source_branch // empty' "$work/body" 2>/dev/null || true)" ;;
+            *)
+              api=failed
+              log "warning: cannot read the merge requests of $sha (HTTP $code): falling back to the merge commit message"
+              ;;
+          esac
+        elif ! branches="$(gh api "repos/$repository/commits/$sha/pulls" --jq '.[].head.ref' 2>"$work/err")"; then
+          api=failed
+          log "warning: cannot read the pull requests of $sha ($(head -c 200 "$work/err")): falling back to the merge commit message"
+        fi
+        for b in $branches; do
+          version="$(version_of_branch "$b")"
+          if [ -n "$version" ]; then
+            log "merged branch: $b"
+            break
+          fi
+        done
+        if [ -z "$version" ]; then
+          msg="$(git log -1 --format=%B "$sha" 2>/dev/null || true)"
+          version="$(printf '%s\n' "$msg" | grep -oE '(release|hotfix)/[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 | sed 's#^[a-z]*/##' || true)"
+          if [ -n "$version" ]; then log "version read from the merge commit message"; fi
+        fi
+        if [ -z "$version" ]; then
+          [ "$api" = ok ] || die "no release/x.y.z or hotfix/x.y.z branch found for commit $sha, and its merge requests could not be read: cannot tell whether it is a release"
+          log "no release/x.y.z or hotfix/x.y.z branch merged by commit $sha: no release in this pipeline (nothing to tag, promote or deploy)"
+          output release false
+          exit 0
+        fi
+        (valid_version "$version") || die "invalid version in the merged branch name: $version"
+      fi
+      tag="v$version"
+      log "version $version, tag $tag on $sha"
+
+      # Tag existant : accepté s'il désigne ce commit (pipeline relancé), refusé sinon.
+      existing=
+      if [ "$platform" = gitlab ]; then
+        code="$(gitlab_api "$work" GET "repository/tags/$tag")"
+        case "$code" in
+          200) existing="$(jq -r '.commit.id // empty' "$work/body")" ;;
+          404) ;;
+          *) die "cannot read tag $tag (HTTP $code): $(head -c 300 "$work/body")" ;;
+        esac
+      else
+        if existing="$(gh api "repos/$repository/git/ref/tags/$tag" --jq '.object.sha' 2>"$work/err")"; then
+          :
+        else
+          case "$(cat "$work/err")" in
+            *404* | *"Not Found"*) existing= ;;
+            *) die "cannot read tag $tag: $(head -c 300 "$work/err")" ;;
+          esac
+        fi
+      fi
+      if [ -n "$existing" ]; then
+        [ "$existing" = "$sha" ] || die "tag $tag already exists on another commit ($existing): versions are immutable"
+        log "tag $tag already exists on $sha"
+      elif [ "$create" = false ]; then
+        log "tag $tag is free: it is created once the image is promoted"
+      else
+        if [ "$platform" = gitlab ]; then
+          jq -nc --arg t "$tag" --arg r "$sha" '{tag_name: $t, ref: $r}' >"$work/tag.json"
+          code="$(gitlab_api "$work" POST repository/tags "$work/tag.json")"
+          case "$code" in
+            2??) ;;
+            *) die "cannot create tag $tag (HTTP $code): $(head -c 300 "$work/body")" ;;
+          esac
+        else
+          gh api -X POST "repos/$repository/git/refs" -f "ref=refs/tags/$tag" -f "sha=$sha" >/dev/null 2>"$work/err" \
+            || die "cannot create tag $tag: $(head -c 300 "$work/err")"
+        fi
+        log "tag $tag created on $sha"
+      fi
+      output version "$version"
+      output release true
+      printf '%s\n' "$version"
+  artifacts:
+    reports:
+      dotenv: release-tag.env

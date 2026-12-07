@@ -17,8 +17,9 @@ Cas sans effet : si le tag de release existe déjà et pointe sur la même image
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:promote`. |
-| `candidate_tag` | string | obligatoire | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. |
-| `release_tag` | string | obligatoire | Tag de release, par exemple `1.4.0`. |
+| `candidate_tag` | string | vide | Tag de l'image validée dans Harbor, par exemple `1.4.0-rc.3` ou `dev-1234abcd`. Obligatoire sans `candidate_from`. |
+| `candidate_from` | string | vide | Calcul du candidat à la place de `candidate_tag` (les deux ensemble sont refusés). `rc` : le plus grand `<release_tag>-rc.<n>` du registre (`crane ls`, tri numérique sur `n`) **construit depuis la branche fusionnée** : si `HEAD` est un commit de merge, son label de révision est un ancêtre (ou égal) de la tête de la branche `release/x.y.z` ou `hotfix/x.y.z` fusionnée (`HEAD^2`) ; sinon (squash, rebase, fast-forward), le code de sa révision est identique à `HEAD` hors `CHANGELOG.md` (`git diff --quiet <rev> HEAD -- . ':!CHANGELOG.md'`). Les autres rc du même numéro sont ignorés (Gitflow). `parent` : `dev-<8 premiers caractères de la base de la branche de release>`, `HEAD^2^1` (premier parent de la branche `domestik/release` fusionnée) ou `HEAD^1` sans merge commit (squash, fast-forward) : l'image du merge de travail d'où la MR de release est partie. Si `main` a avancé depuis, le contrôle du code fait échouer (Simple). |
+| `release_tag` | string | GitLab : `DOMESTIK_VERSION` de `release-tag` ; GitHub : obligatoire | Tag de release, par exemple `1.4.0`. Vide avec `DOMESTIK_RELEASE=false` (sortie de `release-tag` : le merge sur `main` n'est pas une release) : rien à faire, le job réussit et écrit des sorties vides (le dotenv GitLab existe toujours). |
 | `candidate_commit` | string | vide | Commit de l'image validée, utilisé seulement si l'image n'a pas de label `org.opencontainers.image.revision`. Contredire le label fait échouer le job. |
 
 ## Sorties
@@ -26,6 +27,7 @@ Cas sans effet : si le tag de release existe déjà et pointe sur la même image
 | Sortie | GitLab | GitHub |
 |---|---|---|
 | digest (`sha256:…`) | variable `DOMESTIK_DIGEST` (artifact dotenv `promote.env`), visible des jobs qui ont `needs: domestik:promote` | `steps.<id>.outputs.digest` |
+| tag de release (l'entrée `release_tag`) | variable `DOMESTIK_TAG` (même artifact), tag par défaut de `deploy` | `steps.<id>.outputs.tag` |
 
 Le digest est aussi écrit sur la sortie standard du script.
 
@@ -72,7 +74,7 @@ jobs:
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
-      # Le rc validé porte le tag dev-<sha court 8> du commit qui a été testé.
+      # Flow Simple : l'image validée porte le tag dev-<sha court 8> du commit testé.
       - id: sha
         run: echo "short=${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"
       - id: promote

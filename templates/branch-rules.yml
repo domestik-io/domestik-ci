@@ -1,0 +1,352 @@
+# Généré par make generate depuis gitlab/branch-rules.yml et scripts/branch-rules.sh : ne pas modifier ici.
+# Source du composant branch-rules (voir tools/gentemplates) : noms de branches, cibles de MR et
+# job de statut unique.
+spec:
+  description: "Vérifie les noms de branches et les cibles de MR du flow, et publie le job domestik / status, seul check requis. Documentation : docs/components/branch-rules.md"
+  inputs:
+    stage:
+      default: .pre
+      description: Stage du job domestik:branch-rules.
+    flow:
+      default: gitflow
+      options: [gitflow, simple]
+      description: "Flow du dépôt : gitflow vérifie les noms et les cibles, simple n'impose rien."
+---
+"domestik:branch-rules":
+  stage: $[[ inputs.stage ]]
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  variables:
+    INPUT_FLOW: $[[ inputs.flow ]]
+    # Push : la branche ; MR : la branche source (l'autre variable est vide).
+    INPUT_BRANCH: $CI_COMMIT_BRANCH$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
+    INPUT_TARGET: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    GIT_STRATEGY: none
+  script:
+    - |
+      # Composant branch-rules : vérifie le nom de la branche et la cible d'une MR/PR selon le flow.
+      #
+      # Entrées :
+      #   flow    gitflow|simple (défaut gitflow)
+      #   branch  branche poussée, ou branche source de la MR, obligatoire
+      #   target  branche cible de la MR ; vide pour un push
+      # Gitflow :
+      #   noms       main, develop, feature/<nom>, release/x.y.z, hotfix/x.y.z ; domestik/ci-setup et
+      #              domestik/ci-flow (branches de l'opérateur : mise en place et changement du fichier CI)
+      #   cibles     main     <- release/x.y.z, hotfix/x.y.z, domestik/ci-setup, domestik/ci-flow (ces
+      #                          deux merges ne sont pas des releases : rien n'est tagué ni déployé)
+      #              develop  <- feature/*, release/*, hotfix/*, main (retour après une release)
+      #              release/x.y.z, hotfix/x.y.z <- feature/* (correctifs de stabilisation)
+      # Simple : toute branche, toute MR (le flow n'impose pas de noms).
+      # Aucune variable, aucun outil en dehors du shell.
+      # --- scripts/lib.sh ---
+      # Bibliothèque commune des scripts de composants du catalogue Domestik.
+      #
+      # sh POSIX : les scripts tournent aussi dans les images kaniko et crane (-debug), qui n'ont que
+      # le sh de busybox. À sourcer en tête de chaque script, sur cette ligne exacte (la génération des
+      # composants GitLab la remplace par le contenu de ce fichier) :
+      #   . "$(dirname "$0")/lib.sh"
+      #
+      # Entrées : variables INPUT_<NOM> (GitLab : variables du job ; GitHub : env de l'action).
+      # Configuration : variables DOMESTIK_* posées par l'opérateur (DOMESTIK_REGISTRY, DOMESTIK_IMAGE,
+      # DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN,
+      # DOMESTIK_RELEASE_TOKEN). Aucune fonction n'affiche la valeur d'une variable : certaines sont
+      # des secrets.
+      # Sorties : stdout est réservé à la valeur produite par le composant ; les messages vont sur stderr.
+
+      set -eu
+      # pipefail : busybox sh et bash l'ont, pas tous les sh (dash < 0.5.13). POSIX 2024 l'a ajouté ;
+      # Les versions de shellcheck antérieures à 0.11 le signalent encore.
+      if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+
+      # log MESSAGE… : une ligne préfixée sur stderr.
+      log() {
+        printf '[domestik] %s\n' "$*" >&2
+      }
+
+      # die MESSAGE… : message d'erreur sur stderr, puis sortie en code 1.
+      die() {
+        printf '[domestik] error: %s\n' "$*" >&2
+        exit 1
+      }
+
+      # _valid_name NOM : vrai si NOM est un nom de variable sûr ([A-Za-z_][A-Za-z0-9_]*).
+      _valid_name() {
+        case "$1" in
+          '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;;
+        esac
+      }
+
+      # _value NOM : affiche la valeur de la variable NOM (vide si absente).
+      _value() {
+        _valid_name "$1" || die "invalid variable name: $1"
+        eval "printf '%s' \"\${$1:-}\""
+      }
+
+      # need_env NOM… : échoue si une variable est absente ou vide (nomme la variable, jamais sa valeur).
+      need_env() {
+        for _name in "$@"; do
+          _valid_name "$_name" || die "invalid variable name: $_name"
+          [ -n "$(_value "$_name")" ] || die "variable ${_name} is unset or empty"
+        done
+      }
+
+      # need_cmd COMMANDE… : échoue si une commande n'est pas dans le PATH.
+      need_cmd() {
+        for _cmd in "$@"; do
+          command -v "$_cmd" >/dev/null 2>&1 || die "command ${_cmd} not found in PATH"
+        done
+      }
+
+      # input NOM [DÉFAUT] : valeur de l'entrée NOM (variable INPUT_<NOM en majuscules>). Sans défaut,
+      # une entrée vide est une erreur.
+      input() {
+        _var="INPUT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')"
+        _val="$(_value "$_var")"
+        if [ -z "$_val" ]; then
+          [ "$#" -ge 2 ] || die "input $1 is required ($_var is empty)"
+          _val="$2"
+        fi
+        printf '%s\n' "$_val"
+      }
+
+      # output NOM VALEUR : publie une sortie du composant dans $DOMESTIK_OUTPUT, s'il est posé.
+      #   GitHub ($GITHUB_OUTPUT) : nom=valeur
+      #   GitLab (DOMESTIK_OUTPUT_FORMAT=dotenv, artifacts:reports:dotenv) : DOMESTIK_<NOM>=valeur
+      output() {
+        [ -n "${DOMESTIK_OUTPUT:-}" ] || return 0
+        if [ "${DOMESTIK_OUTPUT_FORMAT:-}" = dotenv ]; then
+          printf 'DOMESTIK_%s=%s\n' "$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" "$2" >>"$DOMESTIK_OUTPUT"
+        else
+          printf '%s=%s\n' "$1" "$2" >>"$DOMESTIK_OUTPUT"
+        fi
+      }
+
+      # detect_stack : stack du répertoire courant. L'ordre départage les dépôts mixtes (Laravel a un
+      # package.json pour ses assets) : go.mod, composer.json, requirements.txt/pyproject.toml,
+      # package.json.
+      detect_stack() {
+        if [ -f go.mod ]; then
+          echo go
+        elif [ -f composer.json ]; then
+          echo php
+        elif [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+          echo python
+        elif [ -f package.json ]; then
+          echo node
+        else
+          die "stack not recognized: none of go.mod, composer.json, requirements.txt/pyproject.toml, package.json found (set the stack or script input)"
+        fi
+      }
+
+      # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
+      resolve_stack() {
+        _stack="$(input stack auto)"
+        case "$_stack" in
+          auto) detect_stack ;;
+          node | python | php | go) echo "$_stack" ;;
+          *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
+        esac
+      }
+
+      # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
+      # kaniko et lifecycle. Le mot de passe ne passe que par des builtins (printf) et des pipes.
+      registry_auth() {
+        need_env DOMESTIK_REGISTRY DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD
+        mkdir -p "$1"
+        _auth="$(printf '%s:%s' "$DOMESTIK_REGISTRY_USER" "$DOMESTIK_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+        (
+          umask 077
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$DOMESTIK_REGISTRY" "$_auth" >"$1/config.json"
+        )
+        _auth=
+      }
+
+      # valid_tag TAG : échoue si TAG n'est pas un tag d'image valide ([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}).
+      valid_tag() {
+        case "$1" in
+          [A-Za-z0-9_]*) ;;
+          *) die "invalid tag: $1" ;;
+        esac
+        case "$1" in
+          *[!A-Za-z0-9_.-]*) die "invalid tag: $1" ;;
+        esac
+        [ "${#1}" -le 128 ] || die "invalid tag (longer than 128 characters)"
+      }
+
+      # valid_digest DIGEST : échoue si DIGEST n'est pas de la forme sha256:<64 hexa>.
+      valid_digest() {
+        _hex="${1#sha256:}"
+        case "$1:${#_hex}" in
+          sha256:*:64) ;;
+          *) die "invalid digest: $1" ;;
+        esac
+        case "$_hex" in
+          *[!0-9a-f]*) die "invalid digest: $1" ;;
+        esac
+      }
+
+      # ensure_pkgs COMMANDE[:PAQUET]… : installe avec apk (image alpine des jobs) les commandes
+      # absentes ; PAQUET vaut COMMANDE s'il est omis (gh:github-cli). Ne fait rien hors alpine.
+      # need_cmd vérifie ensuite.
+      ensure_pkgs() {
+        _missing=
+        _cmds=
+        for _spec in "$@"; do
+          _cmd="${_spec%%:*}"
+          _cmds="$_cmds $_cmd"
+          command -v "$_cmd" >/dev/null 2>&1 || _missing="$_missing ${_spec#*:}"
+        done
+        if [ -n "$_missing" ] && command -v apk >/dev/null 2>&1; then
+          log "installing$_missing (apk)"
+          apk add --no-cache --quiet $_missing >&2
+        fi
+        need_cmd $_cmds
+      }
+
+      # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
+      run_user_script() {
+        log "custom command: $1"
+        sh -ec "$1"
+      }
+
+      # trust_cwd : déclare le répertoire courant sûr pour git. Dans le conteneur d'un job GitHub, le
+      # dépôt appartient à l'utilisateur du runner, pas à root : sans cela git refuse toute commande
+      # (« dubious ownership »).
+      trust_cwd() {
+        git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+      }
+
+      # ci_platform : plateforme du job, gitlab ou github. DOMESTIK_PLATFORM l'impose (les actions
+      # GitHub la posent : gh-run.sh ne transmet pas les variables GITHUB_* au conteneur) ; sinon
+      # GITLAB_CI ou GITHUB_ACTIONS.
+      ci_platform() {
+        if [ -n "${DOMESTIK_PLATFORM:-}" ]; then
+          case "$DOMESTIK_PLATFORM" in
+            gitlab | github) echo "$DOMESTIK_PLATFORM" ;;
+            *) die "unknown DOMESTIK_PLATFORM: $DOMESTIK_PLATFORM (gitlab or github)" ;;
+          esac
+        elif [ -n "${GITLAB_CI:-}" ]; then
+          echo gitlab
+        elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+          echo github
+        else
+          die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
+      valid_version() {
+        case "$1" in
+          *.*.*.*) die "invalid version: $1 (x.y.z expected)" ;;
+          *.*.*) ;;
+          *) die "invalid version: $1 (x.y.z expected)" ;;
+        esac
+        _r="${1#*.}"
+        for _part in "${1%%.*}" "${_r%%.*}" "${_r#*.}"; do
+          case "$_part" in
+            '' | *[!0-9]* | 0?*) die "invalid version: $1 (x.y.z expected)" ;;
+          esac
+        done
+      }
+
+      # release_auth DIR : prépare les appels authentifiés avec DOMESTIK_RELEASE_TOKEN (secret).
+      #   GitLab : DIR/curl.cfg (0600), en-tête PRIVATE-TOKEN lu par curl -K ; le jeton n'est jamais
+      #            sur une ligne de commande ;
+      #   GitHub : GH_TOKEN exporté pour gh, GH_HOST si INPUT_SERVER_URL n'est pas github.com.
+      release_auth() {
+        need_env DOMESTIK_RELEASE_TOKEN
+        case "$(ci_platform)" in
+          gitlab)
+            need_env CI_API_V4_URL CI_PROJECT_ID
+            mkdir -p "$1"
+            (
+              umask 077
+              printf 'header = "PRIVATE-TOKEN: %s"\n' "$DOMESTIK_RELEASE_TOKEN" >"$1/curl.cfg"
+            )
+            ;;
+          github)
+            GH_TOKEN="$DOMESTIK_RELEASE_TOKEN"
+            export GH_TOKEN
+            _host="$(printf '%s' "${INPUT_SERVER_URL:-https://github.com}" | sed 's|^[a-z]*://||; s|[:/].*||')"
+            if [ "$_host" != github.com ]; then
+              GH_HOST="$_host"
+              export GH_HOST
+            fi
+            ;;
+        esac
+      }
+
+      # gitlab_api DIR MÉTHODE CHEMIN [FICHIER_JSON] : appel de l'API GitLab du projet
+      # ($CI_API_V4_URL/projects/$CI_PROJECT_ID/CHEMIN) avec DIR/curl.cfg (release_auth). Corps de la
+      # réponse dans DIR/body, code HTTP sur stdout (000 si curl échoue).
+      gitlab_api() {
+        set -- "$1" "$2" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/$3" "${4:-}"
+        if [ -n "$4" ]; then
+          curl -sS -K "$1/curl.cfg" -X "$2" -H 'Content-Type: application/json' --data "@$4" \
+            -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        else
+          curl -sS -K "$1/curl.cfg" -X "$2" -o "$1/body" -w '%{http_code}' "$3" || echo 000
+        fi
+      }
+      # --- fin de scripts/lib.sh ---
+
+      flow="$(input flow gitflow)"
+      branch="$(input branch)"
+      target="$(input target "")"
+
+      case "$flow" in
+        simple)
+          log "simple flow: no branch naming rule (${branch}${target:+ -> $target})"
+          exit 0
+          ;;
+        gitflow) ;;
+        *) die "unknown flow: $flow (gitflow or simple)" ;;
+      esac
+
+      # kind NOM : catégorie gitflow d'une branche (main, develop, feature, release, hotfix), vide si
+      # le nom ne suit pas le flow.
+      kind() {
+        case "$1" in
+          main | develop) echo "$1" ;;
+          domestik/ci-setup | domestik/ci-flow) echo operator ;;
+          feature/?*) echo feature ;;
+          release/* | hotfix/*)
+            if (valid_version "${1#*/}") 2>/dev/null; then echo "${1%%/*}"; fi
+            ;;
+        esac
+        return 0
+      }
+
+      names="main, develop, feature/<name>, release/x.y.z or hotfix/x.y.z"
+      src="$(kind "$branch")"
+      [ -n "$src" ] || die "branch name $branch does not follow gitflow: expected $names"
+      if [ -z "$target" ]; then
+        log "branch $branch follows gitflow"
+        exit 0
+      fi
+
+      dst="$(kind "$target")"
+      case "$dst:$src" in
+        main:release | main:hotfix | main:operator) ;;
+        main:*) die "merge request $branch -> $target refused: only release/x.y.z and hotfix/x.y.z branches (and the operator branches domestik/ci-setup, domestik/ci-flow) merge into main" ;;
+        develop:feature | develop:release | develop:hotfix | develop:main) ;;
+        develop:*) die "merge request $branch -> $target refused: develop takes feature/*, release/*, hotfix/* and main" ;;
+        release:feature | hotfix:feature) ;;
+        release:* | hotfix:*) die "merge request $branch -> $target refused: release and hotfix branches only take feature/* fixes" ;;
+        *) die "merge request $branch -> $target refused: the target must be develop, main, release/x.y.z or hotfix/x.y.z" ;;
+      esac
+      log "merge request $branch -> $target follows gitflow"
+
+# Dernier stage : ne s'exécute que si tous les jobs précédents ont réussi (un job en échec le
+# saute et fait échouer le pipeline). Nom stable, le même sur toutes les plateformes.
+"domestik / status":
+  stage: .post
+  image:
+    name: "alpine:3.22"
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "[domestik] every job of the pipeline succeeded"

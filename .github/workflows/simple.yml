@@ -1,0 +1,314 @@
+# Flow Simple pour GitHub : workflow réutilisable, appelé par .github/workflows/domestik.yml du
+# client (job « domestik », d'où le check requis « domestik / status »). Même découpage que le
+# composant GitLab flow-simple (tableau 7.1 de la spec) :
+#
+#   push d'une branche (hors main)  branch-rules, lint, test, build de contrôle (sans push)
+#   pull_request -> main            branch-rules, lint, test, build + push build-<run> + scan
+#   PR de release domestik/release  branch-rules, release-check (la PR ne change que CHANGELOG.md)
+#   merge de travail sur main       branch-rules, test, build + push dev-<sha> + scan, deploy-dev,
+#                                   changelog (ouvre ou met à jour la PR de release)
+#   merge de la PR de release       branch-rules, release (release-version depuis CHANGELOG.md,
+#                                   promote de l'image dev de la base de la PR de release,
+#                                   release-tag), deploy-prod
+#   toujours                        status
+#
+# Merge de release : message du commit de tête qui commence par « chore(release): » (squash,
+# rebase) ou par « Merge pull request #<n> from <owner>/domestik/release » (merge commit ;
+# startsWith et contains de GitHub ignorent la casse). push et promote ne sont jamais dans le même
+# run ; build (et donc push) attend test et lint. Les actions du catalogue sont référencées en @v1
+# (tag flottant de la version majeure, déplacé à chaque release du catalogue).
+# Documentation : docs/components/flow-simple.md
+name: domestik simple
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: "Stack du dépôt : auto (détection), node, python, php ou go."
+        type: string
+        default: auto
+      prod_approval:
+        description: "auto, ou manual : le déploiement en prod passe par l'environnement production (approbation)."
+        type: string
+        default: auto
+    secrets:
+      DOMESTIK_REGISTRY_USER:
+        required: false
+      DOMESTIK_REGISTRY_PASSWORD:
+        required: false
+      DOMESTIK_CONFIG_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  branch-rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: domestik-io/domestik-ci/actions/branch-rules@v1
+        with:
+          flow: simple
+
+  lint:
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+      (github.event_name == 'push' && github.ref_name != 'main' && github.ref_name != 'domestik/release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/lint@v1
+        with:
+          stack: ${{ inputs.stack }}
+
+  test:
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+      (github.event_name == 'push' && github.ref_name != 'main' && github.ref_name != 'domestik/release') ||
+      (github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/test@v1
+        with:
+          stack: ${{ inputs.stack }}
+
+  # build, push et scan dans un même job : l'image construite (image.tar) reste sur le runner. Rien
+  # n'est publié dans le registre avant que test (et lint, s'il tourne) passe.
+  build:
+    needs: [lint, test]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.lint.result == 'success' || needs.lint.result == 'skipped') && (
+      (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+      (github.event_name == 'push' && github.ref_name != 'main' && github.ref_name != 'domestik/release') ||
+      (github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/build@v1
+      # PR : tag temporaire build-<run> (scan Harbor, nettoyé par la rétention) ; merge de travail
+      # sur main : dev-<sha court>, le candidat que promote publiera au merge de la PR de release.
+      - id: tag
+        if: >-
+          (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+          (github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then tag="build-$RUN_ID"; else tag="dev-${GITHUB_SHA::8}"; fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+      - id: push
+        if: >-
+          (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+          (github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
+        uses: domestik-io/domestik-ci/actions/push@v1
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+      - id: scan
+        if: >-
+          (github.event_name == 'pull_request' && github.head_ref != 'domestik/release') ||
+          (github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
+        uses: domestik-io/domestik-ci/actions/scan@v1
+        with:
+          digest: ${{ steps.push.outputs.digest }}
+
+  # PR de release : elle ne doit changer que CHANGELOG.md (un push d'une personne sur
+  # domestik/release, lui, déclenche un run). Le commit testé est le merge de la PR dans main :
+  # son premier parent est main (fetch-depth: 2).
+  release-check:
+    if: github.event_name == 'pull_request' && github.head_ref == 'domestik/release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/changelog@v1
+        with:
+          mode: check
+
+  deploy-dev:
+    if: >-
+      github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: domestik-deploy-dev
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      # Historique complet : deploy refuse une révision plus ancienne que celle en place.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: dev
+          tag: ${{ needs.build.outputs.tag }}
+          digest: ${{ needs.build.outputs.digest }}
+
+  # PR de release domestik/release -> main, ouverte seulement si main est déployé en dev. Poussée
+  # avec github.token, elle ne déclenche aucun run (limite GitHub) : le job pose lui-même le statut
+  # « domestik / status » sur son commit, qui ne change que CHANGELOG.md. Réglage du dépôt requis :
+  # « Allow GitHub Actions to create and approve pull requests ».
+  changelog:
+    if: >-
+      github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))
+    needs: [test, build, deploy-dev]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/changelog@v1
+        with:
+          mode: simple
+
+  # Merge de la PR de release : version (CHANGELOG.md) et tag libre, puis l'image dev de la base de
+  # la PR de release (dernier merge de travail déployé en dev) publiée en x.y.z, puis le tag vx.y.z.
+  release:
+    if: >-
+      github.event_name == 'push' && github.ref_name == 'main' && (startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+    outputs:
+      release: ${{ steps.release-version.outputs.release }}
+      tag: ${{ steps.promote.outputs.tag }}
+      digest: ${{ steps.promote.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release-version
+        uses: domestik-io/domestik-ci/actions/release-tag@v1
+        with:
+          mode: simple
+          create: "false"
+      - id: promote
+        if: steps.release-version.outputs.release == 'true'
+        uses: domestik-io/domestik-ci/actions/promote@v1
+        with:
+          candidate_from: parent
+          release_tag: ${{ steps.release-version.outputs.version }}
+      - id: release-tag
+        if: steps.release-version.outputs.release == 'true'
+        uses: domestik-io/domestik-ci/actions/release-tag@v1
+        with:
+          mode: simple
+
+  deploy-prod:
+    if: needs.release.outputs.release == 'true' && inputs.prod_approval != 'manual'
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: domestik-deploy-prod
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: prod
+          tag: ${{ needs.release.outputs.tag }}
+          digest: ${{ needs.release.outputs.digest }}
+
+  # prod_approval: manual : l'environnement production porte la règle d'approbation (posée par
+  # l'opérateur) ; le job attend qu'un relecteur l'approuve.
+  deploy-prod-manual:
+    if: needs.release.outputs.release == 'true' && inputs.prod_approval == 'manual'
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: domestik-deploy-prod
+      cancel-in-progress: false
+    env:
+      DOMESTIK_REGISTRY: ${{ vars.DOMESTIK_REGISTRY }}
+      DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: domestik-io/domestik-ci/actions/deploy@v1
+        with:
+          env: prod
+          tag: ${{ needs.release.outputs.tag }}
+          digest: ${{ needs.release.outputs.digest }}
+
+  # Check requis unique : « domestik / status » (job « domestik » du fichier du client). Échoue si
+  # un job a échoué ou a été annulé ; les jobs sautés par le flow ne comptent pas.
+  status:
+    if: always()
+    needs: [branch-rules, lint, test, build, release-check, deploy-dev, changelog, release, deploy-prod, deploy-prod-manual]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            case "$r" in
+              success | skipped) ;;
+              *) echo "[domestik] a job did not succeed: $RESULTS"; exit 1 ;;
+            esac
+          done
+          echo "[domestik] every job of the run succeeded"

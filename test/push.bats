@@ -27,7 +27,7 @@ setup() {
   [ "$status" -eq 0 ]
   digest=$(crane digest "$DOMESTIK_IMAGE:dev-1234abcd")
   [ "${digest#sha256:}" != "$digest" ]
-  [ "$(cat out)" = "digest=$digest" ]
+  [ "$(cat out)" = "$(printf 'digest=%s\ntag=dev-1234abcd' "$digest")" ]
   [ "$output" = "$digest" ]
 }
 
@@ -35,7 +35,7 @@ setup() {
   export DOMESTIK_OUTPUT="$WORK/push.env" DOMESTIK_OUTPUT_FORMAT=dotenv
   INPUT_TAG=1.0.0-rc.1 run_script push
   [ "$status" -eq 0 ]
-  [ "$(cat push.env)" = "DOMESTIK_DIGEST=$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.1")" ]
+  [ "$(cat push.env)" = "$(printf 'DOMESTIK_DIGEST=%s\nDOMESTIK_TAG=1.0.0-rc.1' "$(crane digest "$DOMESTIK_IMAGE:1.0.0-rc.1")")" ]
 }
 
 @test "push copies a buildpack image by digest without rebuild" {

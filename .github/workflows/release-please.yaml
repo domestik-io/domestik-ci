@@ -27,3 +27,16 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # Tag majeur flottant (v1) : les fichiers CI des clients et les workflows de flow
+      # référencent domestik-io/domestik-ci/...@v1. Déplacé à chaque release de la majeure.
+      - if: ${{ steps.release.outputs.release_created }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ steps.release.outputs.release_created }}
+        env:
+          TAG: ${{ steps.release.outputs.tag_name }}
+          MAJOR: ${{ steps.release.outputs.major }}
+        run: |
+          git fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          git tag -f "v${MAJOR}" "${TAG}"
+          git push -f origin "refs/tags/v${MAJOR}"

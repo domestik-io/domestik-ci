@@ -36,7 +36,7 @@ const (
 type component struct {
 	name   string
 	gitlab string // templates/<name>.yml (ou .yaml, ou <name>/template.yml), relatif à la racine ; vide si absent
-	github string // actions/<name>/action.yml (ou .yaml), relatif à la racine ; vide si absent
+	github string // actions/<name>/action.yml (ou .yaml), ou .github/workflows/<flow>.yml pour flow-<flow>, relatif à la racine ; vide si absent
 	// duplicates : enveloppes en double pour une même plateforme (ex. action.yml et action.yaml).
 	duplicates []string
 }
@@ -151,7 +151,10 @@ func checkComponent(root string, c component) ([]string, error) {
 
 // discover liste les composants. GitLab : templates/<nom>.yml, templates/<nom>.yaml ou
 // templates/<nom>/template.yml (formes du CI/CD Catalog). GitHub : actions/<nom>/action.yml ou
-// action.yaml. Deux enveloppes pour un même composant et une même plateforme sont signalées.
+// action.yaml, et les workflows réutilisables .github/workflows/<flow>.yml (ou .yaml) déclarant
+// on.workflow_call, qui sont le composant flow-<flow> (les autres workflows, comme la CI de ce
+// dépôt, sont ignorés). Deux enveloppes pour un même composant et une même plateforme sont
+// signalées.
 func discover(root string) ([]component, error) {
 	byName := map[string]*component{}
 	get := func(n string) *component {
@@ -199,6 +202,29 @@ func discover(root string) ([]component, error) {
 			}
 		}
 	}
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			reusable, err := isReusableWorkflow(p)
+			if err != nil {
+				return nil, fmt.Errorf("%s : %w", p, err)
+			}
+			if !reusable {
+				continue
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return nil, err
+			}
+			base := filepath.Base(rel)
+			c := get("flow-" + strings.TrimSuffix(base, filepath.Ext(base)))
+			set(&c.github, c, rel)
+		}
+	}
 	comps := make([]component, 0, len(byName))
 	for _, c := range byName {
 		comps = append(comps, *c)
@@ -207,8 +233,50 @@ func discover(root string) ([]component, error) {
 	return comps, nil
 }
 
+// workflowDoc : clés lues dans un workflow GitHub.
+type workflowDoc struct {
+	On yaml.Node `yaml:"on"`
+}
+
+// workflowCall renvoie le nœud on.workflow_call d'un workflow et s'il est déclaré. on peut être une chaîne, une liste ou une table : seule une table peut porter workflow_call
+// avec des entrées, une chaîne ou une liste le nomment seulement.
+func workflowCall(on yaml.Node) (call yaml.Node, found bool) {
+	switch on.Kind {
+	case yaml.ScalarNode:
+		return yaml.Node{}, on.Value == "workflow_call"
+	case yaml.SequenceNode:
+		for _, n := range on.Content {
+			if n.Value == "workflow_call" {
+				return yaml.Node{}, true
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			if on.Content[i].Value == "workflow_call" {
+				return *on.Content[i+1], true
+			}
+		}
+	}
+	return yaml.Node{}, false
+}
+
+// isReusableWorkflow : vrai si le workflow déclare on.workflow_call.
+func isReusableWorkflow(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	var doc workflowDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, err
+	}
+	_, found := workflowCall(doc.On)
+	return found, nil
+}
+
 // declaredInputs lit les noms d'entrées d'une enveloppe : spec.inputs (en-tête d'un composant
-// GitLab, premier document) ou inputs (action GitHub).
+// GitLab, premier document), inputs (action GitHub) ou on.workflow_call.inputs (workflow
+// réutilisable).
 func declaredInputs(root, rel string) ([]string, error) {
 	f, err := os.Open(filepath.Join(root, rel))
 	if err != nil {
@@ -220,13 +288,23 @@ func declaredInputs(root, rel string) ([]string, error) {
 			Inputs yaml.Node `yaml:"inputs"`
 		} `yaml:"spec"`
 		Inputs yaml.Node `yaml:"inputs"`
+		On     yaml.Node `yaml:"on"`
 	}
 	if err := yaml.NewDecoder(f).Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	node := doc.Inputs
-	if strings.HasPrefix(filepath.ToSlash(rel), "templates/") {
+	switch {
+	case strings.HasPrefix(filepath.ToSlash(rel), "templates/"):
 		node = doc.Spec.Inputs
+	case strings.HasPrefix(filepath.ToSlash(rel), ".github/workflows/"):
+		node = yaml.Node{}
+		call, _ := workflowCall(doc.On)
+		for i := 0; call.Kind == yaml.MappingNode && i+1 < len(call.Content); i += 2 {
+			if call.Content[i].Value == "inputs" {
+				node = *call.Content[i+1]
+			}
+		}
 	}
 	if node.Kind == 0 {
 		return nil, nil

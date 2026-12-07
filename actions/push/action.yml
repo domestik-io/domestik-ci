@@ -8,6 +8,9 @@ outputs:
   digest:
     description: Digest (sha256:…) de l'image poussée.
     value: ${{ steps.push.outputs.digest }}
+  tag:
+    description: Tag de l'image poussée (l'entrée tag).
+    value: ${{ steps.push.outputs.tag }}
 runs:
   using: composite
   steps:

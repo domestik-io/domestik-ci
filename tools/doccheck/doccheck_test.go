@@ -215,3 +215,27 @@ func TestTemplatePage_HasRequiredSections(t *testing.T) {
 		}
 	}
 }
+
+// Un workflow réutilisable (on.workflow_call) de .github/workflows/<flow>.yml est le composant
+// flow-<flow> pour GitHub : il lui faut sa page. Un workflow ordinaire (ci.yml) n'en est pas un.
+func TestDocCheck_ReusableWorkflowNeedsPage(t *testing.T) {
+	problems, err := Check(fixture("workflow-page"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "flow-deliver", "docs/components/flow-deliver.md", "absente")
+	if len(problems) != 1 {
+		t.Fatalf("attendu un seul problème (flow-deliver), obtenu %q", problems)
+	}
+}
+
+func TestDocCheck_ReusableWorkflowInputs(t *testing.T) {
+	problems, err := Check(fixture("workflow-input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblem(t, problems, "target", ".github/workflows/deliver.yml", "## Entrées")
+	if len(problems) != 1 {
+		t.Fatalf("attendu un seul problème (target), obtenu %q", problems)
+	}
+}

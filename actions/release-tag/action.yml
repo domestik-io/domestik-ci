@@ -1,0 +1,33 @@
+name: domestik release-tag
+description: "Version de la release du merge sur main (branche fusionnée en gitflow, CHANGELOG.md en simple) et tag Git vx.y.z. Documentation : docs/components/release-tag.md"
+inputs:
+  mode:
+    description: "gitflow (version = branche release/x.y.z ou hotfix/x.y.z fusionnée) ou simple (première entrée ## [x.y.z] de CHANGELOG.md)."
+    required: true
+  create:
+    description: "true : crée le tag ; false : calcule la version et vérifie que le tag est libre (étape avant promote ; le tag est créé après)."
+    default: "true"
+  token:
+    description: Jeton qui crée le tag (droit contents write) ; github.token par défaut.
+    default: ${{ github.token }}
+outputs:
+  version:
+    description: Version (x.y.z) de la release ; vide sans release.
+    value: ${{ steps.release-tag.outputs.version }}
+  release:
+    description: "true si le commit est une release, false sinon (gitflow : merge sur main qui n'est pas une branche release/hotfix)."
+    value: ${{ steps.release-tag.outputs.release }}
+runs:
+  using: composite
+  steps:
+    - id: release-tag
+      shell: sh
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_SHA: ${{ github.sha }}
+        INPUT_CREATE: ${{ inputs.create }}
+        INPUT_REPOSITORY: ${{ github.repository }}
+        INPUT_SERVER_URL: ${{ github.server_url }}
+        DOMESTIK_PLATFORM: github
+        DOMESTIK_RELEASE_TOKEN: ${{ inputs.token }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" release-tag
