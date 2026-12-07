@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0](https://github.com/domestik-io/domestik-ci/compare/v0.3.0...v1.0.0) (2026-12-07)
+
+
+### Features
+
+* **ci:** changelog, release-tag, branch rules and flow components ([1ad6b1b](https://github.com/domestik-io/domestik-ci/commit/1ad6b1b306eec3e7427fee4d7eb7c7c4614b48a5))
+* **ci:** changelog, release-tag, branch rules and flow components (DOM-30) ([233b455](https://github.com/domestik-io/domestik-ci/commit/233b45511e2e0d2bbe7c64cf39311c7e8f6a92da))
+
+
+### Bug Fixes
+
+* **ci:** harden the release flows (review round 1) ([ac7f735](https://github.com/domestik-io/domestik-ci/commit/ac7f7352d035fbbde7aaa641735dbf97ccdca09a))
+* **ci:** promote fetches rc revisions missing from the clone (DOM-30) ([7b1ade8](https://github.com/domestik-io/domestik-ci/commit/7b1ade830899f9433c6a3637acac8c413a20e462))
+* **ci:** release flows wait for full validation, rc candidate after squash (DOM-30) ([361ac6e](https://github.com/domestik-io/domestik-ci/commit/361ac6ef6e11e2c74b3312b0cb7814a4ab1a8e4a))
+
 ## [0.3.0](https://github.com/domestik-io/domestik-ci/compare/v0.2.1...v0.3.0) (2026-12-06)
 
 
