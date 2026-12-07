@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/domestik-io/domestik-ci/compare/v1.0.0...v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **ci:** declare GitLab environments on deploy jobs (DOM-49) ([1703de9](https://github.com/domestik-io/domestik-ci/commit/1703de9935c2c5adaa82f70b4c730023472356ac))
+* **ci:** declare GitLab environments on deploy jobs (DOM-49) ([17e51a0](https://github.com/domestik-io/domestik-ci/commit/17e51a073b4384fd4b82c0b38bee3adab1a7266c))
+
 ## [1.0.0](https://github.com/domestik-io/domestik-ci/compare/v0.3.0...v1.0.0) (2026-12-07)
 
 
