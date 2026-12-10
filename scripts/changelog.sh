@@ -213,6 +213,13 @@ helper='!f() { test "$1" = get || exit 0; printf "username=%s\npassword=%s\n" "$
 remote="$(git remote get-url origin)" || die "no origin remote in the repository"
 # Identifiants éventuels de l'URL du clone (GitLab : gitlab-ci-token:<jeton du job>@) retirés.
 remote="$(printf '%s' "$remote" | sed 's|^\([a-z+]*://\)[^@/]*@|\1|')"
+# ... remplacés par l'utilisateur de release (sans mot de passe : il vient du helper). Le runner
+# GitLab 19 pose url.<URL du jeton du job>.insteadOf = <URL de l'instance> : insteadOf est une
+# correspondance de préfixe, et l'URL sans utilisateur serait réécrite vers le jeton du job (push
+# refusé, 403). Avec « https://<utilisateur>@hôte/… », le préfixe ne correspond plus.
+case "$remote" in
+  *://*) remote="${remote%%://*}://$DOMESTIK_RELEASE_USER@${remote#*://}" ;;
+esac
 set -- -c credential.helper= -c "credential.helper=$helper" -c user.name="Domestik CI" -c user.email=ci@domestik.fr
 for key in $(git config --name-only --get-regexp '^http\..*extraheader$' 2>/dev/null || true); do
   set -- "$@" -c "$key="
