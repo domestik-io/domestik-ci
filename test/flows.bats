@@ -281,3 +281,39 @@ blocks() {
     while IFS= read -r l; do contains "$l" "domestik:release-tag"; done <"$BATS_TEST_TMPDIR/prod"
   done
 }
+
+@test "github flows guard every job downstream of a conditional job with !cancelled() && !failure()" {
+  # Le success() implicite d'un job porte sur toute la chaîne des needs : si lint est sauté (hors PR),
+  # deploy-dev, deploy-staging et changelog, qui dépendent de build (lui-même derrière lint), sont
+  # sautés alors que test et build ont réussi. Tout job dont un ancêtre indirect (hors de ses needs
+  # directs) porte un `if` doit donc commencer sa condition par « !cancelled() && !failure() && ».
+  for f in gitflow simple; do
+    yq -o=json '.' "$ROOT/.github/workflows/$f.yml" >"$BATS_TEST_TMPDIR/$f.json"
+    run python3 - "$BATS_TEST_TMPDIR/$f.json" <<'PY'
+import json, re, sys
+jobs = json.load(open(sys.argv[1]))["jobs"]
+def needs(j):
+    n = jobs[j].get("needs", [])
+    return [n] if isinstance(n, str) else n
+def ancestors(j):
+    out = set()
+    for n in needs(j):
+        out |= {n} | ancestors(n)
+    return out
+bad = []
+for j in jobs:
+    cond = " ".join(str(jobs[j].get("if", "")).split())
+    direct = set(needs(j))
+    indirect = ancestors(j) - direct
+    if not any("if" in jobs[a] for a in indirect):
+        continue
+    if re.search(r"\balways\(\)", cond):
+        continue
+    if not cond.startswith("!cancelled() && !failure() && ("):
+        bad.append(j)
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+    [ "$status" -eq 0 ] || { printf '%s : jobs sans garde !cancelled() && !failure() :\n%s\n' "$f" "$output" >&2; return 1; }
+  done
+}

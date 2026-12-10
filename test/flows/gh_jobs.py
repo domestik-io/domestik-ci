@@ -9,6 +9,9 @@ comme GitHub Actions, pour le sous-ensemble d'expressions utilisé par les flows
 contexte, chaînes, == et != (insensibles à la casse), &&, ||, !, parenthèses, startsWith(),
 contains(), format(), success(), always(), failure(), cancelled(). Un job dont un `needs` est
 sauté est sauté, sauf si sa condition appelle une fonction de statut (always()…), comme sur GitHub.
+Le success() implicite porte sur toute la chaîne des needs, pas seulement sur les needs directs : un
+job sauté en amont (lint hors PR) saute aussi les jobs en aval qui n'ont pas de garde explicite
+(`!cancelled() && !failure() && (…)`), même si leurs needs directs ont réussi.
 Contexte needs : needs.<job>.result (success si le job est actif, skipped sinon) et
 needs.<job>.outputs, lus dans CONTEXTE.json sous "job_outputs" ; steps.<id>.outputs est lu sous
 "steps" (sorties de scripts que ce simulateur ne lance pas).
@@ -170,11 +173,16 @@ def main():
     wf = json.load(open(sys.argv[1]))
     ctx = json.load(open(sys.argv[2]))
     active = {}
+    ancestors = {}
     for name, job in wf["jobs"].items():
         needs = job.get("needs", [])
         if isinstance(needs, str):
             needs = [needs]
-        ok = all(active.get(n, False) for n in needs)
+        chain = set(needs)
+        for n in needs:
+            chain |= ancestors.get(n, set())
+        ancestors[name] = chain
+        ok = all(active.get(n, False) for n in chain)
         ctx["needs"] = {
             n: {
                 "result": "success" if active.get(n, False) else "skipped",

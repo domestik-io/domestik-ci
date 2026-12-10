@@ -82,3 +82,15 @@ extract() {
   [ "$status" -eq 0 ]
   contains "$(git --git-dir="$ORIGIN" show release/1.0.1:CHANGELOG.md)" "### Others"
 }
+
+# Dans un pipeline de MR, GitLab laisse « $CI_COMMIT_BRANCH » littéral (variable non définie) et le
+# shell lit « $CI_COMMIT_BRANCHfeature/x » comme un seul nom : la branche perd son préfixe.
+@test "gitlab sources and components never concatenate two variables without braces" {
+  run grep -nE '\$[A-Za-z_][A-Za-z0-9_]*\$[A-Za-z_{]' "$ROOT"/gitlab/*.yml "$ROOT"/templates/branch-rules.yml "$ROOT"/templates/flow-*.yml
+  # seules les lignes INPUT_* (valeurs YAML GitLab) sont concernées : les scripts shell recopiés sont exclus
+  hits="$(printf '%s\n' "$output" | grep -E ': +INPUT_[A-Z_]+: ' || true)"
+  if [ -n "$hits" ]; then
+    printf 'concaténation sans accolades :\n%s\n' "$hits" >&2
+    return 1
+  fi
+}

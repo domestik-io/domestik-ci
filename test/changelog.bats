@@ -287,3 +287,42 @@ case "$*" in "pr list"*) echo "" ;; esac'
   contains "$stderr" "app.txt"
   contains "$stderr" "may only change CHANGELOG.md"
 }
+
+# jobtoken_rewrite : comme le runner GitLab 19 (fichier inclus .gitlab-runner.ext.conf) :
+# url.https://gitlab-ci-token:<jeton>@HÔTE.insteadOf = https://HÔTE. git remote get-url renvoie donc
+# l'URL avec le jeton du job (le script la nettoie), et tout push vers « https://HÔTE/… » est
+# réécrit vers ce jeton : ici un hôte .test qui ne résout pas, donc un push refusé. Une URL qui
+# porte un utilisateur n'a plus ce préfixe, donc n'est pas réécrite ; un second insteadOf
+# l'aiguille vers le vrai origin du test.
+jobtoken_rewrite() {
+  git remote set-url origin https://gitlab.example.test/acme/shop.git
+  git config "url.https://gitlab-ci-token:jobtoken@gitlab.example.test.insteadOf" https://gitlab.example.test
+  git config "url.file://$ORIGIN.insteadOf" "https://${DOMESTIK_RELEASE_USER}@gitlab.example.test/acme/shop.git"
+}
+
+@test "changelog simple pushes to a URL with the release user, out of reach of the job token insteadOf rule" {
+  git tag v1.2.0
+  commit 'feat: new feature'
+  export DOMESTIK_RELEASE_USER=release-bot
+  jobtoken_rewrite
+  run_script changelog
+  [ "$status" -eq 0 ]
+  [ "$output" = 1.3.0 ]
+  contains "$(released CHANGELOG.md)" "new feature"
+  excludes "$stderr" s3cr3t
+  excludes "$output" s3cr3t
+}
+
+@test "changelog gitflow pushes to a URL with the release user, out of reach of the job token insteadOf rule" {
+  git tag v1.2.0
+  git checkout -q -b release/1.3.0 && commit 'feat: new feature'
+  git push -q origin HEAD:refs/heads/release/1.3.0
+  git checkout -q --detach
+  commit 'fix: a fix'
+  export DOMESTIK_RELEASE_USER=release-bot
+  jobtoken_rewrite
+  INPUT_MODE=gitflow INPUT_BRANCH=release/1.3.0 run_script changelog
+  [ "$status" -eq 0 ]
+  excludes "$stderr" s3cr3t
+  contains "$(git --git-dir="$ORIGIN" show release/1.3.0:CHANGELOG.md)" "### Features"
+}
