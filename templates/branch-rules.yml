@@ -20,7 +20,7 @@ spec:
   variables:
     INPUT_FLOW: $[[ inputs.flow ]]
     # Push : la branche ; MR : la branche source (l'autre variable est vide).
-    INPUT_BRANCH: $CI_COMMIT_BRANCH$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
+    INPUT_BRANCH: ${CI_COMMIT_BRANCH}${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}
     INPUT_TARGET: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     GIT_STRATEGY: none
   script:
