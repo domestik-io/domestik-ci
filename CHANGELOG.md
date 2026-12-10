@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/domestik-io/domestik-ci/compare/v1.1.0...v1.1.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* catalogue 1.1.1 — MR branch name, changelog push, skipped GitHub jobs (DOM-53) ([#19](https://github.com/domestik-io/domestik-ci/issues/19)) ([8692105](https://github.com/domestik-io/domestik-ci/commit/8692105d33f39c721d3f4a45c76c9ff9b883a1bf))
+
 ## [1.1.0](https://github.com/domestik-io/domestik-ci/compare/v1.0.0...v1.1.0) (2026-12-07)
 
 
