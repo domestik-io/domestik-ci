@@ -150,7 +150,8 @@ jobs:
 
   deploy-dev:
     if: >-
-      github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))
+      !cancelled() && !failure() && (
+        github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
     needs: [test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -182,7 +183,8 @@ jobs:
   # « Allow GitHub Actions to create and approve pull requests ».
   changelog:
     if: >-
-      github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner))))
+      !cancelled() && !failure() && (
+        github.event_name == 'push' && github.ref_name == 'main' && !(startsWith(github.event.head_commit.message, 'chore(release): ') || (startsWith(github.event.head_commit.message, 'Merge pull request #') && contains(github.event.head_commit.message, format(' from {0}/domestik/release', github.repository_owner)))))
     needs: [test, build, deploy-dev]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
