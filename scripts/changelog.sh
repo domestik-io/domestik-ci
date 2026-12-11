@@ -39,8 +39,6 @@
 . "$(dirname "$0")/lib.sh"
 
 mode="$(input mode)"
-branch="$(input branch)"
-target="$(input target main)"
 release_branch=domestik/release
 case "$mode" in
   gitflow | simple | check) ;;
@@ -65,6 +63,9 @@ if [ "$mode" = check ]; then
   exit 0
 fi
 
+# branch : pas en mode check (pipeline de MR GitLab : CI_COMMIT_BRANCH y est vide).
+branch="$(input branch)"
+target="$(input target main)"
 need_env DOMESTIK_RELEASE_TOKEN
 # gitflow n'appelle aucune API hors GitHub (statut de commit) : plateforme indéterminée acceptée.
 if [ "$mode" = simple ]; then platform="$(ci_platform)"; else platform="$( (ci_platform) 2>/dev/null || echo other)"; fi

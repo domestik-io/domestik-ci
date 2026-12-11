@@ -1056,7 +1056,7 @@ workflow:
   variables:
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
-    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
+    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-full:0.3.726"
   rules:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
@@ -2406,8 +2406,6 @@ workflow:
       # --- fin de scripts/lib.sh ---
 
       mode="$(input mode)"
-      branch="$(input branch)"
-      target="$(input target main)"
       release_branch=domestik/release
       case "$mode" in
         gitflow | simple | check) ;;
@@ -2432,6 +2430,9 @@ workflow:
         exit 0
       fi
 
+      # branch : pas en mode check (pipeline de MR GitLab : CI_COMMIT_BRANCH y est vide).
+      branch="$(input branch)"
+      target="$(input target main)"
       need_env DOMESTIK_RELEASE_TOKEN
       # gitflow n'appelle aucune API hors GitHub (statut de commit) : plateforme indéterminée acceptée.
       if [ "$mode" = simple ]; then platform="$(ci_platform)"; else platform="$( (ci_platform) 2>/dev/null || echo other)"; fi
@@ -3460,8 +3461,6 @@ workflow:
       # --- fin de scripts/lib.sh ---
 
       mode="$(input mode)"
-      branch="$(input branch)"
-      target="$(input target main)"
       release_branch=domestik/release
       case "$mode" in
         gitflow | simple | check) ;;
@@ -3486,6 +3485,9 @@ workflow:
         exit 0
       fi
 
+      # branch : pas en mode check (pipeline de MR GitLab : CI_COMMIT_BRANCH y est vide).
+      branch="$(input branch)"
+      target="$(input target main)"
       need_env DOMESTIK_RELEASE_TOKEN
       # gitflow n'appelle aucune API hors GitHub (statut de commit) : plateforme indéterminée acceptée.
       if [ "$mode" = simple ]; then platform="$(ci_platform)"; else platform="$( (ci_platform) 2>/dev/null || echo other)"; fi
