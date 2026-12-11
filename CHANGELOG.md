@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/domestik-io/domestik-ci/compare/v1.1.1...v1.1.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **changelog:** check mode no longer requires the branch (DOM-56) ([#21](https://github.com/domestik-io/domestik-ci/issues/21)) ([04255a5](https://github.com/domestik-io/domestik-ci/commit/04255a55a671dc8cef5549d229ddff095684aa4c))
+
 ## [1.1.1](https://github.com/domestik-io/domestik-ci/compare/v1.1.0...v1.1.1) (2026-12-10)
 
 
