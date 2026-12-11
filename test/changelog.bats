@@ -269,7 +269,8 @@ case "$*" in "pr list"*) echo "" ;; esac'
   base="$(git rev-parse HEAD)"
   printf '# Changelog\n' >CHANGELOG.md
   git add CHANGELOG.md && git commit -qm 'chore(release): 0.1.0'
-  unset DOMESTIK_RELEASE_TOKEN
+  # Pipeline de MR GitLab : ni jeton de release, ni CI_COMMIT_BRANCH.
+  unset DOMESTIK_RELEASE_TOKEN INPUT_BRANCH
   INPUT_MODE=check INPUT_BASE="$base" run_script changelog
   [ "$status" -eq 0 ]
   contains "$stderr" "only changes CHANGELOG.md"
