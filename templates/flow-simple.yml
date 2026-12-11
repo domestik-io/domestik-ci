@@ -1056,7 +1056,7 @@ workflow:
   variables:
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
-    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
+    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-full:0.3.726"
   rules:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
