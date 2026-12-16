@@ -35,7 +35,9 @@ Aucune. Le job échoue si la commande échoue.
 
 ## Variables et secrets
 
-Aucun.
+Aucune lue. Le composant retire au contraire de son environnement, avant toute commande (installation des dépendances, tests, entrée `script`), les secrets posés par l'opérateur : `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD`, `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_RELEASE_TOKEN`. Ces commandes exécutent du code tiers (scripts `postinstall` de npm, `setup.py`, scripts Composer) qui ne doit lire aucun jeton de déploiement. Sur GitHub, l'action ne les transmet déjà pas au conteneur du job.
+
+Sur GitLab, un job `domestik:test` surchargé par son nom avec une clé `script:` remplace aussi ce retrait : passez plutôt par l'entrée `script`.
 
 ## Exemple GitLab
 

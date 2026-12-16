@@ -11,8 +11,8 @@ SH="${DOMESTIK_TEST_SHELL:-sh}"
 
 # common_setup : répertoire de travail vierge, stubs en tête du PATH, aucune entrée ni
 # variable DOMESTIK_* héritée de l'environnement du développeur, ni variable de la CI qui lance
-# les tests (GITHUB_ACTIONS, GITLAB_CI, CI, GITHUB_*, CI_*, GH_TOKEN…) : les scripts en déduisent
-# la plateforme et ses API. Les tests qui en ont besoin les posent eux-mêmes.
+# les tests (GITHUB_ACTIONS, GITLAB_CI, CI, GITHUB_*, CI_*, GH_TOKEN, GH_REPO, GL_TOKEN…) : les
+# scripts en déduisent la plateforme et ses API. Les tests qui en ont besoin les posent eux-mêmes.
 common_setup() {
   WORK="$BATS_TEST_TMPDIR/work"
   STUBS="$BATS_TEST_TMPDIR/stubs"
@@ -22,7 +22,7 @@ common_setup() {
   export CALLS
   export PATH="$STUBS:$PATH"
   local v
-  for v in $(env | grep -oE '^((INPUT|DOMESTIK|GITHUB|GITLAB|CI|RUNNER|ACTIONS|GITEA|FORGEJO)_[A-Za-z0-9_]*|CI|GITLAB_CI|GITHUB_ACTIONS|GH_TOKEN|GH_HOST|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN)=' | tr -d =); do
+  for v in $(env | grep -oE '^((INPUT|DOMESTIK|GITHUB|GITLAB|CI|RUNNER|ACTIONS|GITEA|FORGEJO)_[A-Za-z0-9_]*|CI|GITLAB_CI|GITHUB_ACTIONS|GH_TOKEN|GH_HOST|GH_REPO|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN|GL_TOKEN)=' | tr -d =); do
     unset "$v"
   done
   cd "$WORK"
@@ -142,4 +142,35 @@ client_repo() {
 # commit MESSAGE : commit vide avec ce message (le contenu n'importe pas au changelog).
 commit() {
   git commit -q --allow-empty -m "$1"
+}
+
+# SECRET_VARS : variables secrètes posées par l'opérateur, que lint et test retirent avant toute
+# commande du client.
+SECRET_VARS="DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN"
+
+# export_secrets : exporte chaque variable de SECRET_VARS avec une valeur reconnaissable
+# (secret-value-<NOM>), et DOMESTIK_REGISTRY (non secret) en témoin.
+export_secrets() {
+  local v
+  for v in $SECRET_VARS; do export "$v=secret-value-$v"; done
+  export DOMESTIK_REGISTRY=registry.example.com
+}
+
+# env_dump_stub NOM : commande factice qui enregistre l'appel et ajoute son environnement à
+# $BATS_TEST_TMPDIR/env.dump.
+env_dump_stub() {
+  stub_script "$1" 'env >>"$ENV_DUMP"; exit 0'
+  export ENV_DUMP="$BATS_TEST_TMPDIR/env.dump"
+  : >"$ENV_DUMP"
+}
+
+# assert_no_secret : échoue si une valeur de SECRET_VARS figure dans $ENV_DUMP, ou si le dump est
+# vide (la commande du client n'a pas tourné).
+assert_no_secret() {
+  [ -s "$ENV_DUMP" ] || { echo "env.dump vide : la commande du client n'a pas tourné" >&2; return 1; }
+  local v leaked=
+  for v in $SECRET_VARS; do
+    if grep -qF "secret-value-$v" "$ENV_DUMP"; then leaked="$leaked $v"; fi
+  done
+  [ -z "$leaked" ] || { echo "secrets visibles par la commande du client :$leaked" >&2; return 1; }
 }

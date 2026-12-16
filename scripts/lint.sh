@@ -12,6 +12,9 @@
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
+# Aucun secret de déploiement pour le code du client et de ses dépendances.
+drop_secrets
+
 script="$(input script "")"
 if [ -n "$script" ]; then
   run_user_script "$script"

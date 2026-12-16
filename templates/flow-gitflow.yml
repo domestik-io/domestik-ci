@@ -231,6 +231,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -577,6 +588,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -663,6 +685,9 @@ workflow:
         fi
       }
       # --- fin de scripts/lib.sh ---
+
+      # Aucun secret de déploiement pour le code du client et de ses dépendances.
+      drop_secrets
 
       script="$(input script "")"
       if [ -n "$script" ]; then
@@ -924,6 +949,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -1010,6 +1046,9 @@ workflow:
         fi
       }
       # --- fin de scripts/lib.sh ---
+
+      # Aucun secret de déploiement pour le code du client et de ses dépendances.
+      drop_secrets
 
       script="$(input script "")"
       if [ -n "$script" ]; then
@@ -1239,6 +1278,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -1637,6 +1687,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -1942,6 +2003,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -2326,6 +2398,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -2788,6 +2871,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -3255,6 +3349,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -3842,6 +3947,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -4265,6 +4381,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
@@ -4699,6 +4826,17 @@ workflow:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -5125,6 +5263,17 @@ workflow:
           apk add --no-cache --quiet $_missing >&2
         fi
         need_cmd $_cmds
+      }
+
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
       }
 
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
