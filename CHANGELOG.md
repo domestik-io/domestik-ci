@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/domestik-io/domestik-ci/compare/v1.1.2...v1.1.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **build:** serve public/ for PHP buildpacks, pass the BP_ variables of the job (DOM-69) ([#23](https://github.com/domestik-io/domestik-ci/issues/23)) ([f6c424b](https://github.com/domestik-io/domestik-ci/commit/f6c424bb47d3fe56d052b49749c19c948c483aaa))
+
 ## [1.1.2](https://github.com/domestik-io/domestik-ci/compare/v1.1.1...v1.1.2) (2026-12-11)
 
 
