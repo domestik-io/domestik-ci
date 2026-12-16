@@ -11,6 +11,8 @@ Dans les deux cas, l'image porte le label `org.opencontainers.image.revision` : 
 
 Les buildpacks Paketo se configurent par des variables `BP_*` (`BP_NODE_VERSION`, `BP_PHP_SERVER`…) : toutes celles du job (variables CI/CD du projet, ou `variables:` d'un job surchargé) leur sont passées, comme `pack build --env`. Pour un projet PHP (`composer.json`) qui a des fichiers PHP dans `public/` (Laravel, Symfony), `BP_PHP_WEB_DIR` vaut `public` s'il n'est pas posé : le défaut de Paketo, `htdocs`, ferait échouer la détection.
 
+Les couches sont construites dans `/layers` (`CNB_LAYERS_DIR` pour un autre chemin, jamais sous `/tmp`) : ce chemin est inscrit dans l'image, et le launcher y lit `config/metadata.toml` au démarrage. Sous `/tmp`, le volume que la plateforme monte sur `/tmp` les masquerait et l'application ne démarrerait pas.
+
 Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `image.tar` ou `image.ref`, sans reconstruire.
 
 ## Entrées

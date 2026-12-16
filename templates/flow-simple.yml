@@ -1418,12 +1418,22 @@ workflow:
         printf 'public' >"$work/platform/env/BP_PHP_WEB_DIR"
         log "php: web directory public/ (BP_PHP_WEB_DIR)"
       fi
+      # Le répertoire des couches est inscrit dans l'image (CNB_LAYERS_DIR) : le launcher y lit
+      # config/metadata.toml au démarrage. Il ne doit donc pas être sous /tmp, que la plateforme monte en
+      # emptyDir (racine en lecture seule) et qui masquerait les couches : /layers, celui des builders
+      # Paketo.
+      layers="${CNB_LAYERS_DIR:-/layers}"
+      case "$layers" in
+        /tmp | /tmp/*) die "layers directory under /tmp: $layers (masked at run time by the /tmp volume)" ;;
+      esac
+      mkdir -p "$layers" 2>/dev/null || true
+      if [ ! -d "$layers" ] || [ ! -w "$layers" ]; then die "layers directory not writable: $layers"; fi
       ref="$DOMESTIK_IMAGE:build-$build_id"
-      log "buildpacks: context $context, temporary image $ref"
+      log "buildpacks: context $context, layers $layers, temporary image $ref"
       DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$creator" \
         -app="$context_abs" \
         -platform="$work/platform" \
-        -layers="$work/layers" \
+        -layers="$layers" \
         -report="$work/report.toml" \
         "$ref"
       digest="$(sed -n 's/^[[:space:]]*digest[[:space:]]*=[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "$work/report.toml" | head -n 1)"
