@@ -1405,6 +1405,19 @@ workflow:
       # l'environnement de la plateforme (<platform>/env/), comme vérifié au test jetable DOM-26.
       mkdir -p "$work/platform/env"
       if [ -n "$revision" ]; then printf '%s' "$revision" >"$work/platform/env/BP_OCI_REVISION"; fi
+      # Les buildpacks Paketo se configurent par des variables BP_* : celles du job (variables CI/CD du
+      # projet, ou variables: du job surchargé) passent à la plateforme, comme pack build --env.
+      for name in $(env | sed -n 's/^\(BP_[A-Za-z0-9_]*\)=.*/\1/p'); do
+        printenv "$name" >"$work/platform/env/$name"
+      done
+      # PHP : Paketo sert le répertoire web htdocs par défaut, et sans PHP dedans le groupe PHP échoue
+      # à la détection. Laravel et Symfony servent public/ : c'est le défaut ici, si BP_PHP_WEB_DIR
+      # n'est pas posé.
+      if [ ! -f "$work/platform/env/BP_PHP_WEB_DIR" ] && [ -f "$context_abs/composer.json" ] &&
+        ls "$context_abs"/public/*.php >/dev/null 2>&1; then
+        printf 'public' >"$work/platform/env/BP_PHP_WEB_DIR"
+        log "php: web directory public/ (BP_PHP_WEB_DIR)"
+      fi
       ref="$DOMESTIK_IMAGE:build-$build_id"
       log "buildpacks: context $context, temporary image $ref"
       DOCKER_CONFIG="$work/docker" CNB_PLATFORM_API="${CNB_PLATFORM_API:-0.12}" "$creator" \

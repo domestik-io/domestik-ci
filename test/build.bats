@@ -109,6 +109,46 @@ setup() {
   called "^BP_OCI_REVISION=cafe0123$"
 }
 
+@test "build buildpack passes the BP_ variables of the job to Paketo" {
+  stub_script creator 'for a; do case "$a" in
+    -platform=*) for f in "${a#-platform=}"/env/*; do printf "%s=%s\n" "${f##*/}" "$(cat "$f")" >>"$CALLS"; done;;
+    -report=*) printf "[image]\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";;
+  esac; done'
+  BP_NODE_VERSION=22 BP_PHP_SERVER=nginx NOT_BP=x INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_NODE_VERSION=22$"
+  called "^BP_PHP_SERVER=nginx$"
+  not_called "^NOT_BP="
+}
+
+@test "build buildpack serves public/ for a PHP project, unless BP_PHP_WEB_DIR is set" {
+  stub_script creator 'for a; do case "$a" in
+    -platform=*) for f in "${a#-platform=}"/env/*; do printf "%s=%s\n" "${f##*/}" "$(cat "$f")" >>"$CALLS"; done;;
+    -report=*) printf "[image]\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";;
+  esac; done'
+  echo '{}' >composer.json
+  mkdir public && echo '<?php' >public/index.php
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_PHP_WEB_DIR=public$"
+  : >"$CALLS"
+  BP_PHP_WEB_DIR=web INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_PHP_WEB_DIR=web$"
+  not_called "^BP_PHP_WEB_DIR=public$"
+}
+
+@test "build buildpack leaves the web directory alone without composer.json" {
+  stub_script creator 'for a; do case "$a" in
+    -platform=*) for f in "${a#-platform=}"/env/*; do printf "%s=%s\n" "${f##*/}" "$(cat "$f")" >>"$CALLS"; done;;
+    -report=*) printf "[image]\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";;
+  esac; done'
+  mkdir public && echo '<?php' >public/index.php
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  not_called "^BP_PHP_WEB_DIR="
+}
+
 @test "build without revision warns that promote cannot check the code" {
   touch Dockerfile
   run_script build
