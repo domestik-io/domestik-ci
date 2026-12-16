@@ -9,6 +9,8 @@ Construit l'image de l'application, **sans démon Docker ni privilège** (sur Gi
 
 Dans les deux cas, l'image porte le label `org.opencontainers.image.revision` : le SHA du commit construit (`$CI_COMMIT_SHA` sur GitLab, `github.sha` sur GitHub). Le composant [promote](promote.md) s'en sert pour vérifier que le code mis en prod est bien celui de l'image validée. Avec kaniko, c'est l'option `--label` ; avec les buildpacks, la variable `BP_OCI_REVISION` de la plateforme, lue par le buildpack Paketo `image-labels`.
 
+Les buildpacks Paketo se configurent par des variables `BP_*` (`BP_NODE_VERSION`, `BP_PHP_SERVER`…) : toutes celles du job (variables CI/CD du projet, ou `variables:` d'un job surchargé) leur sont passées, comme `pack build --env`. Pour un projet PHP (`composer.json`) qui a des fichiers PHP dans `public/` (Laravel, Symfony), `BP_PHP_WEB_DIR` vaut `public` s'il n'est pas posé : le défaut de Paketo, `htdocs`, ferait échouer la détection.
+
 Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `image.tar` ou `image.ref`, sans reconstruire.
 
 ## Entrées
