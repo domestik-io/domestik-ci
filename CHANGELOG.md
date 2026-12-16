@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.4](https://github.com/domestik-io/domestik-ci/compare/v1.1.3...v1.1.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* **build:** build the buildpack layers in /layers, not under /tmp (DOM-71) ([#25](https://github.com/domestik-io/domestik-ci/issues/25)) ([552e335](https://github.com/domestik-io/domestik-ci/commit/552e335c133173bff239748ec956d207419aa2b1))
+
 ## [1.1.3](https://github.com/domestik-io/domestik-ci/compare/v1.1.2...v1.1.3) (2026-12-16)
 
 
