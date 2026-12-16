@@ -8,6 +8,7 @@ setup() {
   common_setup
   export DOMESTIK_IMAGE=harbor.example.com/acme-shop/shop
   export DOMESTIK_REGISTRY=harbor.example.com DOMESTIK_REGISTRY_USER='robot$acme-shop+push' DOMESTIK_REGISTRY_PASSWORD=s3cr3t
+  export CNB_LAYERS_DIR="$BATS_TEST_TMPDIR/layers"
   stub_script executor 'for a; do case "$a" in --tar-path=*) : >"${a#--tar-path=}";; esac; done'
   # creator écrit le rapport demandé (-report=…), comme lifecycle.
   stub_script creator 'for a; do case "$a" in -report=*) printf "[image]\n  tags = []\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";; esac; done'
@@ -147,6 +148,16 @@ setup() {
   INPUT_BUILD_ID=42 run_script build
   [ "$status" -eq 0 ]
   not_called "^BP_PHP_WEB_DIR="
+}
+
+@test "build buildpack keeps the layers out of /tmp, masked at run time" {
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^creator .*-layers=$CNB_LAYERS_DIR( |$)"
+  CNB_LAYERS_DIR=/tmp/layers INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 1 ]
+  contains "$stderr" '/tmp'
+  not_called '^creator .*-layers=/tmp/layers'
 }
 
 @test "build without revision warns that promote cannot check the code" {
