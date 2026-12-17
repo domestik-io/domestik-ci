@@ -95,6 +95,7 @@ jq -r '.[] | select(.severity == "Critical") | "  Critical \(.id) \(.package) \(
 
 fixable="$(jq '[.[] | select(.severity == "Critical" and (.fix_version // "") != "")] | length' "$work/vulns.json")"
 if [ "$block_on" = critical ] && [ "$fixable" -gt 0 ]; then
-  die "$fixable fixable Critical vulnerability(ies): update the base image or the dependencies"
+  if [ "$fixable" -eq 1 ]; then noun=vulnerability; else noun=vulnerabilities; fi
+  die "$fixable fixable Critical $noun: update the base image or the dependencies"
 fi
 log "scan finished ($fixable fixable Critical, block_on=$block_on)"

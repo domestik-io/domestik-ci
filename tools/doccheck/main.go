@@ -41,7 +41,7 @@ func main() {
 		fmt.Printf("doccheck : %d fichier(s) extrait(s) sous %s\n", len(files), *extract)
 	}
 	for _, p := range problems {
-		fmt.Fprintln(os.Stderr, "ERREUR:", p)
+		fmt.Fprintln(os.Stderr, "error:", p)
 	}
 	if len(problems) > 0 {
 		fmt.Fprintf(os.Stderr, "doccheck : %d problème(s) ; un composant sans documentation complète ne se publie pas\n", len(problems))

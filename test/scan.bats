@@ -42,6 +42,9 @@ CLEAN='{"vulnerabilities":[]}'
   INPUT_BLOCK_ON=critical run_script scan
   [ "$status" -eq 1 ]
   contains "$stderr" "CVE-1"
+  # M21 : singulier ou pluriel, pas « vulnerability(ies) ».
+  contains "$stderr" "1 fixable Critical vulnerability:"
+  excludes "$stderr" "(ies)"
 }
 
 @test "scan triggers the scan, waits for it, then reads the report" {
