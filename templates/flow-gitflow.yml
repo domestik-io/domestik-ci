@@ -3527,8 +3527,8 @@ workflow:
         base="$(input base 'HEAD^1')"
         git rev-parse -q --verify "$base^{commit}" >/dev/null \
           || die "base commit $base not found in the clone (full history needed)"
-        files="$(git diff --name-only "$base" HEAD)" || die "git diff $base HEAD failed"
-        others="$(printf '%s\n' "$files" | grep -vx -e 'CHANGELOG.md' -e '' || true)"
+        files="$(git diff --no-renames --name-only "$base" HEAD)" || die "git diff $base HEAD failed"
+        others="$(printf '%s\n' "$files" | grep -Fvx -e 'CHANGELOG.md' -e '' || true)"
         if [ -n "$others" ]; then
           log "files changed by the release branch, apart from CHANGELOG.md:"
           printf '%s\n' "$others" | head -n 50 | sed 's/^/  /' >&2
@@ -3561,7 +3561,7 @@ workflow:
       # Garde-fou (simple) : un merge de la MR de release non reconnu par le flow arrive ici comme un
       # merge de travail. Il ne change que CHANGELOG.md et sa version n'est pas taguée : on s'arrête.
       if [ "$mode" = simple ] && parent="$(git rev-parse -q --verify 'HEAD^1')" && [ -f CHANGELOG.md ]; then
-        if [ "$(git diff --name-only "$parent" HEAD)" = CHANGELOG.md ]; then
+        if [ "$(git diff --no-renames --name-only "$parent" HEAD)" = CHANGELOG.md ]; then
           first="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
           if [ -n "$first" ] && (valid_version "$first") 2>/dev/null \
             && ! git rev-parse -q --verify "refs/tags/v$first" >/dev/null; then
@@ -3717,7 +3717,7 @@ workflow:
       # que CHANGELOG.md par rapport à son parent (ou rien). Ailleurs, rien.
       commit_status() {
         [ "$platform" = github ] || return 0
-        _changed="$(git diff --name-only "$1^1" "$1")" || die "git diff $1^1 $1 failed"
+        _changed="$(git diff --no-renames --name-only "$1^1" "$1")" || die "git diff $1^1 $1 failed"
         case "$_changed" in
           '' | CHANGELOG.md) ;;
           *) die "commit $1 changes more than CHANGELOG.md: no domestik / status posted" ;;
@@ -4279,8 +4279,9 @@ workflow:
       #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
       #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
       #                     valeur qui le contredit fait échouer le composant.
-      # Règle : git diff --name-only <commit candidat> HEAD ne doit contenir que CHANGELOG.md. Sinon le
-      # composant échoue : on ne reconstruit jamais entre la validation et la prod.
+      # Règle : git diff --no-renames --name-only <commit candidat> HEAD ne doit contenir que
+      # CHANGELOG.md (sans détection de renommage : un fichier supprimé ne passe pas pour le changelog).
+      # Sinon le composant échoue : on ne reconstruit jamais entre la validation et la prod.
       # Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
       # tag de release dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
       # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD ;
@@ -4618,7 +4619,7 @@ workflow:
             if [ -n "$rev" ] && git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
               if [ -n "$merged" ]; then
                 if git merge-base --is-ancestor "$rev" "$merged" </dev/null; then candidate_tag="$prefix$n"; break; fi
-              elif git diff --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
+              elif git diff --no-renames --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
                 candidate_tag="$prefix$n"
                 break
               fi
@@ -4671,8 +4672,8 @@ workflow:
       fi
 
       # Différences de code entre l'image validée et HEAD, CHANGELOG.md mis à part.
-      git diff --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD failed"
-      grep -vx 'CHANGELOG.md' "$work/diff" >"$work/code" || true
+      git diff --no-renames --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD failed"
+      grep -Fvx 'CHANGELOG.md' "$work/diff" >"$work/code" || true
       if [ -s "$work/code" ]; then
         log "files changed since the validated image commit ($commit):"
         head -n 50 "$work/code" | sed 's/^/  /' >&2

@@ -52,8 +52,8 @@ if [ "$mode" = check ]; then
   base="$(input base 'HEAD^1')"
   git rev-parse -q --verify "$base^{commit}" >/dev/null \
     || die "base commit $base not found in the clone (full history needed)"
-  files="$(git diff --name-only "$base" HEAD)" || die "git diff $base HEAD failed"
-  others="$(printf '%s\n' "$files" | grep -vx -e 'CHANGELOG.md' -e '' || true)"
+  files="$(git diff --no-renames --name-only "$base" HEAD)" || die "git diff $base HEAD failed"
+  others="$(printf '%s\n' "$files" | grep -Fvx -e 'CHANGELOG.md' -e '' || true)"
   if [ -n "$others" ]; then
     log "files changed by the release branch, apart from CHANGELOG.md:"
     printf '%s\n' "$others" | head -n 50 | sed 's/^/  /' >&2
@@ -86,7 +86,7 @@ trust_cwd
 # Garde-fou (simple) : un merge de la MR de release non reconnu par le flow arrive ici comme un
 # merge de travail. Il ne change que CHANGELOG.md et sa version n'est pas taguée : on s'arrête.
 if [ "$mode" = simple ] && parent="$(git rev-parse -q --verify 'HEAD^1')" && [ -f CHANGELOG.md ]; then
-  if [ "$(git diff --name-only "$parent" HEAD)" = CHANGELOG.md ]; then
+  if [ "$(git diff --no-renames --name-only "$parent" HEAD)" = CHANGELOG.md ]; then
     first="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
     if [ -n "$first" ] && (valid_version "$first") 2>/dev/null \
       && ! git rev-parse -q --verify "refs/tags/v$first" >/dev/null; then
@@ -243,7 +243,7 @@ push_to() {
 # que CHANGELOG.md par rapport à son parent (ou rien). Ailleurs, rien.
 commit_status() {
   [ "$platform" = github ] || return 0
-  _changed="$(git diff --name-only "$1^1" "$1")" || die "git diff $1^1 $1 failed"
+  _changed="$(git diff --no-renames --name-only "$1^1" "$1")" || die "git diff $1^1 $1 failed"
   case "$_changed" in
     '' | CHANGELOG.md) ;;
     *) die "commit $1 changes more than CHANGELOG.md: no domestik / status posted" ;;

@@ -388,3 +388,25 @@ release_branch() {
   run_script promote
   [ "$status" -eq 0 ]
 }
+
+# B12/M10 : un fichier supprimé, renommé en CHANGELOG.md, ne doit pas passer pour un simple
+# changement du changelog ; CHANGELOG_md n'est pas CHANGELOG.md.
+@test "promote rejects a deletion paired with a new CHANGELOG.md" {
+  git rm -q CHANGELOG.md && seq 1 200 | sed 's/^/line /' >NOTES.md
+  git add -A && git commit -qm 'docs: notes'
+  label 2 "$(git rev-parse HEAD)"
+  git mv NOTES.md CHANGELOG.md && echo '## [1.0.0]' >>CHANGELOG.md
+  git add -A && git commit -qm 'chore(release): 1.0.0'
+  INPUT_CANDIDATE_TAG=1.0.0-rc.2 run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "NOTES.md"
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}
+
+@test "promote rejects a file whose name only looks like CHANGELOG.md" {
+  echo x >CHANGELOG_md && git add -A && git commit -qm 'chore(release): 1.0.0'
+  run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "CHANGELOG_md"
+}

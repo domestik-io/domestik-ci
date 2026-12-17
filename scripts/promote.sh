@@ -28,8 +28,9 @@
 #   candidate_commit  commit de l'image candidate, seulement si l'image n'a pas de label
 #                     org.opencontainers.image.revision (posé par build). Le label fait foi : une
 #                     valeur qui le contredit fait échouer le composant.
-# Règle : git diff --name-only <commit candidat> HEAD ne doit contenir que CHANGELOG.md. Sinon le
-# composant échoue : on ne reconstruit jamais entre la validation et la prod.
+# Règle : git diff --no-renames --name-only <commit candidat> HEAD ne doit contenir que
+# CHANGELOG.md (sans détection de renommage : un fichier supprimé ne passe pas pour le changelog).
+# Sinon le composant échoue : on ne reconstruit jamais entre la validation et la prod.
 # Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
 # tag de release dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
 # Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD ;
@@ -107,7 +108,7 @@ case "$candidate_from" in
       if [ -n "$rev" ] && git cat-file -e "$rev^{commit}" 2>/dev/null </dev/null; then
         if [ -n "$merged" ]; then
           if git merge-base --is-ancestor "$rev" "$merged" </dev/null; then candidate_tag="$prefix$n"; break; fi
-        elif git diff --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
+        elif git diff --no-renames --quiet "$rev" HEAD -- . ':!CHANGELOG.md' </dev/null; then
           candidate_tag="$prefix$n"
           break
         fi
@@ -160,8 +161,8 @@ if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
 fi
 
 # Différences de code entre l'image validée et HEAD, CHANGELOG.md mis à part.
-git diff --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD failed"
-grep -vx 'CHANGELOG.md' "$work/diff" >"$work/code" || true
+git diff --no-renames --name-only "$commit" HEAD >"$work/diff" || die "git diff $commit HEAD failed"
+grep -Fvx 'CHANGELOG.md' "$work/diff" >"$work/code" || true
 if [ -s "$work/code" ]; then
   log "files changed since the validated image commit ($commit):"
   head -n 50 "$work/code" | sed 's/^/  /' >&2
