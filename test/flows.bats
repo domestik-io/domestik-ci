@@ -380,8 +380,17 @@ PY
     j='select(documentIndex == 1) | .["domestik:build"]'
     [ "$(yq "$j.variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$base" ]
     [ "$(yq "$j.rules[] | select(.exists // [] | contains([\"composer.json\"])) | .variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$full" ]
-    # La règle PHP vient après celle du Dockerfile (kaniko l'emporte) et avant when: on_success.
-    [ "$(yq "[$j.rules[] | .variables.DOMESTIK_BUILD_IMAGE // \"-\"] | join(\" \")" "$f" | grep -o "$full")" = "$full" ]
+    # La règle PHP vient après toute règle kaniko (un Dockerfile l'emporte sur composer.json), et
+    # when: on_success est la dernière.
+    kaniko="$(sed -n 's/^DOMESTIK_KANIKO_IMAGE=//p' "$ROOT/images.env")"
+    idx() { yq "$j.rules | to_entries | .[] | select(.value.variables.DOMESTIK_BUILD_IMAGE == \"$1\") | .key" "$f"; }
+    php="$(idx "$full")"
+    [ -n "$php" ]
+    [ -n "$(idx "$kaniko")" ]
+    for k in $(idx "$kaniko"); do
+      [ "$k" -lt "$php" ] || { echo "$t : règle kaniko $k après la règle PHP $php" >&2; return 1; }
+    done
+    [ "$(yq "$j.rules | length" "$f")" -eq $((php + 2)) ]
     [ "$(yq "$j.rules[-1].when" "$f")" = on_success ]
   done
 }
