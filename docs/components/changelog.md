@@ -37,7 +37,7 @@ La version est aussi écrite sur la sortie standard du script. Rien à publier :
 
 | Variable | Secret | Usage |
 |---|---|---|
-| `DOMESTIK_RELEASE_TOKEN` | oui (sauf `check`) | GitLab : project access token (rôle Maintainer, scopes `api` et `write_repository`, le même que celui de [release-tag](release-tag.md)), variable masquée et protégée : branches protégées seulement qui pousse la branche et ouvre la MR ; ses pushs déclenchent un pipeline. GitHub : entrée `token` (`github.token` par défaut), pas de secret. |
+| `DOMESTIK_RELEASE_TOKEN` | oui (sauf `check`) | GitLab : project access token (rôle Maintainer, scopes `api` et `write_repository`, le même que celui de [release-tag](release-tag.md)), variable masquée et protégée (branches protégées seulement). Il pousse la branche et ouvre la MR ; ses pushs déclenchent un pipeline. GitHub : entrée `token` (`github.token` par défaut), pas de secret. |
 | `DOMESTIK_RELEASE_USER` | non | nom d'utilisateur associé au jeton pour `git push` (défaut `x-access-token`) |
 
 Le jeton ne passe jamais sur une ligne de commande ni dans une URL : `git push` le reçoit d'un credential helper, `curl` d'un fichier de configuration en `0600`, `gh` de la variable `GH_TOKEN`. L'URL de push porte `DOMESTIK_RELEASE_USER` (jamais le mot de passe) : le runner GitLab 19 réécrit par `insteadOf` toute URL de l'instance sans utilisateur vers le jeton du job, qui n'a pas le droit de pousser. Le job a besoin de l'historique et des tags : `GIT_DEPTH: "0"` sur GitLab, `fetch-depth: 0` sur GitHub. Variables GitLab utilisées : `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_COMMIT_BRANCH`.
