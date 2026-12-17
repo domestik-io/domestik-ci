@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/domestik-io/domestik-ci/compare/v1.1.4...v1.2.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* final review of sub-project 02 (DOM-51) ([#27](https://github.com/domestik-io/domestik-ci/issues/27)) ([d2d3b97](https://github.com/domestik-io/domestik-ci/commit/d2d3b9703836b09e63b2c1cc74a830fa4600faa6))
+
+
+### Miscellaneous Chores
+
+* release 1.2.0 ([#29](https://github.com/domestik-io/domestik-ci/issues/29)) ([f9a3b51](https://github.com/domestik-io/domestik-ci/commit/f9a3b5195269c3b73f3140b81d813350b037b700))
+
 ## [1.1.4](https://github.com/domestik-io/domestik-ci/compare/v1.1.3...v1.1.4) (2026-12-16)
 
 
