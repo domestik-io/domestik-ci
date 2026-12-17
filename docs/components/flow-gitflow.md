@@ -56,10 +56,11 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (push, scan) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config |
-| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (scopes `api` et `write_repository` ; rôle Maintainer si les tags `v*` sont protégés) qui pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) |
+| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur du jeton du repo de config ; sur GitLab, variable protégée ; sur GitHub, variable Actions transmise aux jobs de déploiement |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et **protégée** : seuls les pipelines des branches protégées la reçoivent. Il pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). **`release/*` et `hotfix/*` doivent être des branches protégées** (l'opérateur les protège) : sur une branche non protégée, le jeton est vide et `domestik:changelog` échoue (`variable DOMESTIK_RELEASE_TOKEN is unset or empty`). |
 
-Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés (DOM-47).
+Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
 
 ## Exemple GitLab
 
@@ -141,4 +142,4 @@ jobs:
 | GitLab Domestik | oui | `include: component:` du CI/CD Catalog |
 | GitLab du client | oui | `include: remote:` du fichier publié d'une version (un seul fichier, sans include imbriqué) |
 | GitHub | oui | runners avec Docker ; le dépôt `domestik-io/domestik-ci` doit être public |
-| Gitea / Forgejo | non vérifié | les workflows réutilisables distants et `gh` (changelog, release-tag) ne sont pas garantis sur Forgejo Actions |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

@@ -9,7 +9,7 @@ Ce fichier inclut des composants de ce catalogue. Vous pouvez à tout moment :
 - **ajouter vos propres jobs** à côté de ceux du catalogue ;
 - **retirer un composant**, ou retirer tous les includes et écrire votre CI vous-même.
 
-Seule contrainte pour garder le déploiement automatique : produire une image dans Harbor, puis mettre à jour `envs/<env>/image.yaml` dans le dépôt de configuration (c'est ce que font les composants `push` et `deploy`). Le check `domestik / status` reste le seul check requis pour merger.
+Seule contrainte pour garder le déploiement automatique : produire une image dans Harbor, puis mettre à jour `envs/<env>/image.yaml` dans le dépôt de configuration (c'est ce que font les composants `push` et `deploy`). Pour merger : sur GitHub, le check `domestik / status` reste le seul check requis ; sur GitLab, le pipeline doit réussir (réglage du projet « pipeline must succeed ») : tout job en échec bloque le merge.
 
 Chaque page de [composant](components/) a une section « Surcharger » avec un exemple. Les trois cas les plus courants suivent, pour un dépôt en flow Gitflow ([flow-gitflow](components/flow-gitflow.md)) ; ils valent aussi pour le flow Simple ([flow-simple](components/flow-simple.md)).
 
