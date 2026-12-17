@@ -105,3 +105,12 @@ setup() {
   [ "$status" -eq 0 ]
   assert_no_secret
 }
+
+# Gabarit fastapi : ruff déclaré dans requirements-dev.txt, installé avant le lint.
+@test "lint python installs requirements-dev.txt when ruff is declared there" {
+  touch requirements.txt
+  echo 'ruff==0.8.0' >requirements-dev.txt
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npip install -r requirements-dev.txt\npython -m ruff check .')" ]
+}

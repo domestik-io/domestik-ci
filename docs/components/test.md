@@ -7,7 +7,7 @@ Lance les tests de la stack du dépôt. Job `domestik:test` ; un échec bloque l
 | Stack | Commande par défaut |
 |---|---|
 | `node` | `npm ci` (ou `npm install` sans `package-lock.json`), puis `npm test` |
-| `python` | `pip install -r requirements.txt` (ou `pip install .` avec seulement `pyproject.toml`), puis `pytest` |
+| `python` | `pip install -r requirements.txt` (ou `pip install .` avec seulement `pyproject.toml`), puis `pip install -r requirements-dev.txt` s'il existe, puis `pytest` |
 | `php` | `composer install`, puis `vendor/bin/phpunit` |
 | `go` | `go test ./...` |
 

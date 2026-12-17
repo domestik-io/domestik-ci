@@ -109,3 +109,19 @@ setup() {
   [ "$status" -eq 0 ]
   assert_no_secret
 }
+
+# Gabarit fastapi : dépendances d'exécution dans requirements.txt, outils de test (pytest, ruff)
+# dans requirements-dev.txt.
+@test "test python also installs requirements-dev.txt when present" {
+  touch requirements.txt requirements-dev.txt
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npip install -r requirements-dev.txt\npytest')" ]
+}
+
+@test "test python installs requirements-dev.txt alongside pyproject.toml" {
+  touch pyproject.toml requirements-dev.txt
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install .\npip install -r requirements-dev.txt\npytest')" ]
+}

@@ -7,7 +7,7 @@ Lance le linter de la stack du dépôt, s'il est configuré ; sinon le job réus
 | Stack | Commande par défaut | Condition |
 |---|---|---|
 | `node` | `npm ci` (ou `npm install` sans `package-lock.json`), puis `npm run lint --if-present` | — |
-| `python` | installation des dépendances, puis `python -m ruff check .` | `ruff` déclaré dans `requirements*.txt` ou `pyproject.toml` |
+| `python` | installation des dépendances (`requirements.txt` ou `pyproject.toml`, puis `requirements-dev.txt` s'il existe), puis `python -m ruff check .` | `ruff` déclaré dans `requirements*.txt` ou `pyproject.toml` |
 | `php` | `composer install`, puis `composer run-script lint` | script `lint` défini dans `composer.json` |
 | `go` | `go vet ./...` | — |
 

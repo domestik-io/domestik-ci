@@ -6,7 +6,8 @@
 # Commandes par défaut :
 #   node    npm ci (npm install sans package-lock.json), puis npm run lint --if-present
 #   python  si ruff est déclaré (requirements*.txt ou pyproject.toml) : installation des
-#           dépendances, puis python -m ruff check .
+#           dépendances (requirements.txt ou pyproject.toml, puis requirements-dev.txt s'il
+#           existe), puis python -m ruff check .
 #   php     si composer.json définit un script lint : composer install, puis composer run-script lint
 #   go      go vet ./...
 # shellcheck source=scripts/lib.sh
@@ -47,6 +48,8 @@ case "$stack" in
     elif [ -f pyproject.toml ]; then
       pip install .
     fi
+    # Outils de développement (pytest, ruff) séparés des dépendances d'exécution.
+    if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
     python -m ruff check .
     ;;
   php)
