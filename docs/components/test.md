@@ -7,7 +7,7 @@ Lance les tests de la stack du dépôt. Job `domestik:test` ; un échec bloque l
 | Stack | Commande par défaut |
 |---|---|
 | `node` | `npm ci` (ou `npm install` sans `package-lock.json`), puis `npm test` |
-| `python` | `pip install -r requirements.txt` (ou `pip install .` avec seulement `pyproject.toml`), puis `pytest` |
+| `python` | `pip install -r requirements.txt` (ou `pip install .` avec seulement `pyproject.toml`), puis `pip install -r requirements-dev.txt` s'il existe, puis `pytest` |
 | `php` | `composer install`, puis `vendor/bin/phpunit` |
 | `go` | `go test ./...` |
 
@@ -35,7 +35,9 @@ Aucune. Le job échoue si la commande échoue.
 
 ## Variables et secrets
 
-Aucun.
+Aucune lue. Le composant retire au contraire de son environnement, avant toute commande (installation des dépendances, tests, entrée `script`), les secrets posés par l'opérateur : `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD`, `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_RELEASE_TOKEN`. Ces commandes exécutent du code tiers (scripts `postinstall` de npm, `setup.py`, scripts Composer) qui ne doit lire aucun jeton de déploiement. Sur GitHub, l'action ne les transmet déjà pas au conteneur du job.
+
+Sur GitLab, un job `domestik:test` surchargé par son nom avec une clé `script:` remplace aussi ce retrait : passez plutôt par l'entrée `script`.
 
 ## Exemple GitLab
 
@@ -89,4 +91,4 @@ Pour le remplacer entièrement, retirez l'include et écrivez votre propre job. 
 | GitLab Domestik | oui | runner Domestik, sous gVisor |
 | GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
 | GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
-| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

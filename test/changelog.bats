@@ -327,3 +327,26 @@ jobtoken_rewrite() {
   excludes "$stderr" s3cr3t
   contains "$(git --git-dir="$ORIGIN" show release/1.3.0:CHANGELOG.md)" "### Features"
 }
+
+# B12/M10 : la détection de renommage de git diff ferait passer un fichier supprimé pour le
+# nouveau CHANGELOG.md, et le « . » du motif masquerait CHANGELOG_md.
+@test "changelog check rejects a deletion paired with a new CHANGELOG.md" {
+  rm -f CHANGELOG.md
+  seq 1 200 | sed 's/^/line /' >NOTES.md
+  git add -A && git commit -qm 'docs: notes'
+  base="$(git rev-parse HEAD)"
+  git mv NOTES.md CHANGELOG.md && echo '## [0.1.0]' >>CHANGELOG.md
+  git add -A && git commit -qm 'chore(release): 0.1.0'
+  INPUT_MODE=check INPUT_BASE="$base" run_script changelog
+  [ "$status" -eq 1 ]
+  contains "$stderr" "NOTES.md"
+}
+
+@test "changelog check rejects a file whose name only looks like CHANGELOG.md" {
+  base="$(git rev-parse HEAD)"
+  echo x >CHANGELOG_md
+  git add -A && git commit -qm 'chore(release): 0.1.0'
+  INPUT_MODE=check INPUT_BASE="$base" run_script changelog
+  [ "$status" -eq 1 ]
+  contains "$stderr" "CHANGELOG_md"
+}

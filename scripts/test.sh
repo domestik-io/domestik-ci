@@ -5,11 +5,15 @@
 # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
 # Commandes par défaut :
 #   node    npm ci (npm install sans package-lock.json), puis npm test
-#   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis pytest
+#   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis
+#           pip install -r requirements-dev.txt s'il existe, puis pytest
 #   php     composer install, puis vendor/bin/phpunit
 #   go      go test ./...
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
+
+# Aucun secret de déploiement pour le code du client et de ses dépendances.
+drop_secrets
 
 script="$(input script "")"
 if [ -n "$script" ]; then
@@ -30,6 +34,8 @@ case "$stack" in
     elif [ -f pyproject.toml ]; then
       pip install .
     fi
+    # Outils de développement (pytest, ruff) séparés des dépendances d'exécution.
+    if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
     pytest
     ;;
   php)

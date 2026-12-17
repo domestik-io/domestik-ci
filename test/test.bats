@@ -70,3 +70,58 @@ setup() {
   [ "$status" -eq 1 ]
   contains "$stderr" "ruby"
 }
+
+# B01 : les scripts tiers (postinstall npm, setup.py, scripts Composer, tests du client) ne
+# voient aucun secret de déploiement.
+@test "test never passes the DOMESTIK_* secrets to the node install and tests" {
+  touch package.json package-lock.json
+  export_secrets
+  env_dump_stub npm
+  run_script test
+  [ "$status" -eq 0 ]
+  assert_no_secret
+  contains "$(cat "$ENV_DUMP")" "DOMESTIK_REGISTRY=registry.example.com"
+}
+
+@test "test never passes the DOMESTIK_* secrets to pip and pytest" {
+  touch requirements.txt
+  export_secrets
+  env_dump_stub pip
+  stub_script pytest 'env >>"$ENV_DUMP"'
+  run_script test
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+@test "test never passes the DOMESTIK_* secrets to composer" {
+  touch composer.json
+  export_secrets
+  env_dump_stub composer
+  run_script test
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+@test "test never passes the DOMESTIK_* secrets to the script input" {
+  export_secrets
+  env_dump_stub custom
+  INPUT_SCRIPT='custom --ci' run_script test
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+# Gabarit fastapi : dépendances d'exécution dans requirements.txt, outils de test (pytest, ruff)
+# dans requirements-dev.txt.
+@test "test python also installs requirements-dev.txt when present" {
+  touch requirements.txt requirements-dev.txt
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npip install -r requirements-dev.txt\npytest')" ]
+}
+
+@test "test python installs requirements-dev.txt alongside pyproject.toml" {
+  touch pyproject.toml requirements-dev.txt
+  run_script test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install .\npip install -r requirements-dev.txt\npytest')" ]
+}

@@ -68,7 +68,8 @@ spec:
       # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
       # Commandes par défaut :
       #   node    npm ci (npm install sans package-lock.json), puis npm test
-      #   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis pytest
+      #   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis
+      #           pip install -r requirements-dev.txt s'il existe, puis pytest
       #   php     composer install, puis vendor/bin/phpunit
       #   go      go test ./...
       # --- scripts/lib.sh ---
@@ -236,6 +237,17 @@ spec:
         need_cmd $_cmds
       }
 
+      # drop_secrets : retire de l'environnement les secrets posés par l'opérateur
+      # (DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD, DOMESTIK_CONFIG_USER,
+      # DOMESTIK_CONFIG_TOKEN, DOMESTIK_RELEASE_TOKEN). lint et test l'appellent avant toute commande du
+      # client : installation des dépendances (postinstall npm, setup.py, scripts Composer), tests et
+      # entrée script exécutent du code tiers, qui ne doit lire aucun de ces jetons. Sur GitLab, toutes
+      # les variables CI/CD du projet sont dans l'environnement de chaque job.
+      drop_secrets() {
+        unset DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_USER \
+          DOMESTIK_CONFIG_TOKEN DOMESTIK_RELEASE_TOKEN
+      }
+
       # run_user_script : exécute l'entrée script (commande du client) dans un sh -e.
       run_user_script() {
         log "custom command: $1"
@@ -323,6 +335,9 @@ spec:
       }
       # --- fin de scripts/lib.sh ---
 
+      # Aucun secret de déploiement pour le code du client et de ses dépendances.
+      drop_secrets
+
       script="$(input script "")"
       if [ -n "$script" ]; then
         run_user_script "$script"
@@ -342,6 +357,8 @@ spec:
           elif [ -f pyproject.toml ]; then
             pip install .
           fi
+          # Outils de développement (pytest, ruff) séparés des dépendances d'exécution.
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
           pytest
           ;;
         php)

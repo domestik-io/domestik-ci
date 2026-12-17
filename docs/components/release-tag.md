@@ -31,7 +31,7 @@ La version est aussi écrite sur la sortie standard du script.
 
 | Variable | Secret | Usage |
 |---|---|---|
-| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab : project access token (scope `api` ; rôle Maintainer si les tags `v*` sont protégés, DOM-47) qui lit la MR et crée le tag. GitHub : entrée `token` (`github.token` par défaut), pas de secret. |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et protégée (branches protégées seulement), qui lit la MR et crée le tag : les tags `v*` sont protégés, création réservée aux Maintainers. Sur GitHub, les tags `v*` sont protégés par un ruleset quand l'offre le permet, sinon non protégés (écart documenté). GitHub : entrée `token` (`github.token` par défaut), pas de secret. |
 
 Le jeton passe par un fichier de configuration de `curl` en `0600` (GitLab) ou par `GH_TOKEN` (GitHub), jamais sur une ligne de commande. Variables GitLab utilisées : `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_COMMIT_SHA`.
 
@@ -109,4 +109,4 @@ Voir [le guide de surcharge](../guide-surcharge.md).
 | GitLab Domestik | oui | runner Domestik |
 | GitLab du client | oui | `include: remote:` d'une version publiée |
 | GitHub | oui | runner avec Docker, étape sur l'hôte ; `gh` installé dans l'image du job |
-| Gitea / Forgejo | non | l'API de Forgejo n'est pas celle de GitHub (`gh`) |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

@@ -15,7 +15,7 @@ Règles du flow **Gitflow** :
 
 Toute autre branche ou MR fait échouer le job, avec la règle en clair (par exemple `merge request feature/login -> main refused: only release/x.y.z and hotfix/x.y.z branches (and the operator branches domestik/ci-setup, domestik/ci-flow) merge into main`). Le flow **Simple** n'impose aucun nom : le job réussit toujours.
 
-`domestik / status` est le **seul check requis** déclaré dans les protections de branches, avec le même nom sur toutes les plateformes. Sur GitLab, il est au stage `.post` : il ne s'exécute que si tous les jobs précédents ont réussi, et le pipeline échoue sinon. Sur GitHub, les workflows de flow ont un job `status` (`if: always()`, `needs` sur tous les jobs) qui échoue si l'un d'eux a échoué ou a été annulé ; appelé depuis le job `domestik` du fichier du client, son check s'appelle `domestik / status`.
+Sur GitHub, `domestik / status` est le **seul check requis** déclaré dans les protections de branches. Sur GitLab, aucun check nommé n'est requis : la protection est le réglage du projet « le pipeline doit réussir », et tout job en échec bloque le merge. Le job `domestik / status` existe sur les deux plateformes, avec le même nom. Sur GitLab, il est au stage `.post` : il ne s'exécute que si tous les jobs précédents ont réussi, et le pipeline échoue sinon. Sur GitHub, les workflows de flow ont un job `status` (`if: always()`, `needs` sur tous les jobs) qui échoue si l'un d'eux a échoué ou a été annulé ; appelé depuis le job `domestik` du fichier du client, son check s'appelle `domestik / status`.
 
 ## Entrées
 
@@ -62,7 +62,7 @@ jobs:
 
 ## Surcharger
 
-Autoriser en plus des branches `bugfix/*` : remplacer le job par sa propre règle, en gardant `domestik / status` qui reste le check requis.
+Autoriser en plus des branches `bugfix/*` : remplacer le job par sa propre règle, en gardant `domestik / status`, qui reste le check requis sur GitHub (sur GitLab, le pipeline doit réussir).
 
 ```yaml gitlab
 include:
@@ -83,4 +83,4 @@ Ne pas retirer `domestik / status` : sans lui, les protections de branches atten
 | GitLab Domestik | oui | runner Domestik |
 | GitLab du client | oui | `include: remote:` d'une version publiée |
 | GitHub | oui | runner avec Docker, étape sur l'hôte |
-| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions), act_runner en mode hôte |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

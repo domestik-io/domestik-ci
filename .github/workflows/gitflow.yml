@@ -8,9 +8,11 @@
 #   push release/*, hotfix/*  branch-rules, test, build + push x.y.z-rc.<n> + scan, deploy-staging,
 #                             changelog
 #   push main (merge)         branch-rules, release (release-version, promote du dernier rc de la
-#                             branche fusionnée, release-tag), deploy-prod (ou deploy-prod-manual,
-#                             environnement production) ; hors release (domestik/ci-*) : release
-#                             s'arrête après release-version, pas de deploy-prod
+#                             branche fusionnée, release-tag), deploy-prod ; prod_approval manual :
+#                             pas de deploy-prod ; hors release (domestik/ci-*) : release s'arrête
+#                             après release-version, pas de deploy-prod
+#   workflow_dispatch main    branch-rules, deploy-prod-manual (prod_approval manual seulement :
+#                             dernier tag v<x.y.z>, environnement production)
 #   toujours                  status
 #
 # push et promote ne sont jamais dans le même run ; build (et donc push) attend test et lint, les
@@ -27,7 +29,7 @@ on:
         type: string
         default: auto
       prod_approval:
-        description: "auto, ou manual : le déploiement en prod passe par l'environnement production (approbation)."
+        description: "auto, ou manual : la prod se déploie par un workflow_dispatch sur main (job deploy-prod-manual, environnement production), jamais au merge de release."
         type: string
         default: auto
     secrets:
@@ -50,8 +52,11 @@ jobs:
         with:
           flow: gitflow
 
+  # workflow_dispatch (prod_approval manual) : seul deploy-prod-manual tourne, rien n'est construit.
   lint:
-    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'feature/')
+    if: >-
+      github.event_name != 'workflow_dispatch' &&
+      (github.event_name == 'pull_request' || startsWith(github.ref_name, 'feature/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -64,9 +69,10 @@ jobs:
 
   test:
     if: >-
+      github.event_name != 'workflow_dispatch' && (
       github.event_name == 'pull_request' || github.ref_name == 'develop' ||
       startsWith(github.ref_name, 'feature/') || startsWith(github.ref_name, 'release/') ||
-      startsWith(github.ref_name, 'hotfix/')
+      startsWith(github.ref_name, 'hotfix/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -149,6 +155,7 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
       # Historique complet : deploy refuse une révision plus ancienne que celle en place.
@@ -181,6 +188,7 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -258,6 +266,11 @@ jobs:
         uses: domestik-io/domestik-ci/actions/release-tag@v1
         with:
           mode: gitflow
+      # prod_approval manual : rien n'est déployé ici, la prod attend un workflow_dispatch sur main.
+      - if: steps.release-version.outputs.release == 'true' && inputs.prod_approval == 'manual'
+        env:
+          VERSION: ${{ steps.release-version.outputs.version }}
+        run: echo "::notice title=domestik::release $VERSION published; prod_approval is manual, run this workflow on main (workflow_dispatch) to deploy it to production"
 
   deploy-prod:
     if: needs.release.outputs.release == 'true' && inputs.prod_approval != 'manual'
@@ -273,6 +286,7 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,11 +299,13 @@ jobs:
           tag: ${{ needs.release.outputs.tag }}
           digest: ${{ needs.release.outputs.digest }}
 
-  # prod_approval: manual : l'environnement production porte la règle d'approbation (posée par
-  # l'opérateur) ; le job attend qu'un relecteur l'approuve.
+  # prod_approval: manual : la prod ne part jamais au merge de release (le job release tague et
+  # promeut sans déployer). Elle se déploie par un workflow_dispatch sur main, déclencheur que
+  # l'opérateur ajoute au fichier du client dans ce mode : version du plus grand tag v<x.y.z>
+  # atteignable depuis main, image x.y.z du registre (deploy, version_from: latest-tag). Avec des
+  # relecteurs (offre GitHub payante), l'environnement production ajoute leur validation.
   deploy-prod-manual:
-    if: needs.release.outputs.release == 'true' && inputs.prod_approval == 'manual'
-    needs: [release]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prod_approval == 'manual'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production
@@ -302,8 +318,10 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
+      # Historique complet et tags : version_from cherche le dernier tag v<x.y.z>.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -311,8 +329,7 @@ jobs:
       - uses: domestik-io/domestik-ci/actions/deploy@v1
         with:
           env: prod
-          tag: ${{ needs.release.outputs.tag }}
-          digest: ${{ needs.release.outputs.digest }}
+          version_from: latest-tag
 
   # Check requis unique : « domestik / status » (job « domestik » du fichier du client). Échoue si
   # un job a échoué ou a été annulé ; les jobs sautés par le flow ne comptent pas.

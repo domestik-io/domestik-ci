@@ -7,7 +7,7 @@ Lance le linter de la stack du dépôt, s'il est configuré ; sinon le job réus
 | Stack | Commande par défaut | Condition |
 |---|---|---|
 | `node` | `npm ci` (ou `npm install` sans `package-lock.json`), puis `npm run lint --if-present` | — |
-| `python` | installation des dépendances, puis `python -m ruff check .` | `ruff` déclaré dans `requirements*.txt` ou `pyproject.toml` |
+| `python` | installation des dépendances (`requirements.txt` ou `pyproject.toml`, puis `requirements-dev.txt` s'il existe), puis `python -m ruff check .` | `ruff` déclaré dans `requirements*.txt` ou `pyproject.toml` |
 | `php` | `composer install`, puis `composer run-script lint` | script `lint` défini dans `composer.json` |
 | `go` | `go vet ./...` | — |
 
@@ -35,7 +35,9 @@ Aucune. Le job échoue si la commande échoue.
 
 ## Variables et secrets
 
-Aucun.
+Aucune lue. Le composant retire au contraire de son environnement, avant toute commande (installation des dépendances, linter, entrée `script`), les secrets posés par l'opérateur : `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD`, `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_RELEASE_TOKEN`. Ces commandes exécutent du code tiers (scripts `postinstall` de npm, `setup.py`, scripts Composer) qui ne doit lire aucun jeton de déploiement. Sur GitHub, l'action ne les transmet déjà pas au conteneur du job.
+
+Sur GitLab, un job `domestik:lint` surchargé par son nom avec une clé `script:` remplace aussi ce retrait : passez plutôt par l'entrée `script`.
 
 ## Exemple GitLab
 
@@ -89,4 +91,4 @@ Pour le remplacer entièrement, retirez l'include et écrivez votre propre job. 
 | GitLab Domestik | oui | runner Domestik, sous gVisor |
 | GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
 | GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
-| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

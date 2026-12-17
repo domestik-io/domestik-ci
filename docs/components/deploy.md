@@ -24,8 +24,9 @@ Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:deploy`. |
 | `env` | string | obligatoire | Environnement : dossier `envs/<env>/` du repo de config (minuscules, chiffres, tirets). |
-| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
-| `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire | Digest (`sha256:…`) de l'image déployée. |
+| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire sans `version_from` | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
+| `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire sans `version_from` | Digest (`sha256:…`) de l'image déployée. |
+| `version_from` | `latest-tag` \| vide | vide | Action GitHub seulement. `latest-tag` : au lieu de `tag` et `digest` (à laisser vides), déploie la version du plus grand tag git `v<x.y.z>` atteignable depuis le commit, image `<x.y.z>` du registre (tag de release immuable dans Harbor), digest lu dans le registre. Échoue sans tag `v<x.y.z>` ou sans l'image. C'est le job `deploy-prod-manual` des flows GitHub (`prod_approval: manual`, lancé par `workflow_dispatch`). |
 
 ## Sorties
 
@@ -37,12 +38,14 @@ Aucune.
 |---|---|---|
 | `DOMESTIK_IMAGE` | non | dépôt de l'image, écrit dans `image.repository` |
 | `DOMESTIK_REGISTRY` | non | registre Harbor, pour lire les labels des images (optionnel) |
-| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme et avertissement) |
+| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme ; obligatoire avec `version_from` si le dépôt d'image est privé) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot (optionnel, voir ci-dessus) |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, **sans identifiants** : `https://forge.example.com/acme/shop-config.git` |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config |
-| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur associé au jeton (défaut `x-access-token`, exigé par GitHub ; GitLab accepte tout nom non vide avec un project access token) |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config. Posé par l'opérateur : project access token du repo de config (GitLab, scope `write_repository`) |
+| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur associé au jeton : l'opérateur y met le nom du bot du project access token. Défaut `x-access-token` (exigé par GitHub). Avec un deploy token GitLab, c'est le nom du deploy token, obligatoire : le défaut est refusé. Sur GitHub, à transmettre au job comme le jeton (`${{ vars.DOMESTIK_CONFIG_USER }}`), ce que font les flows |
 | `DOMESTIK_DEPLOY_RETRY_DELAY` | non | base du délai entre deux essais, en secondes (défaut 2, multiplié par le numéro de l'essai) |
+
+Sur GitLab, l'opérateur pose `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_CONFIG_USER` en variables **masquées et protégées** : seuls les pipelines des branches protégées (`main`, `develop`, `release/*`, `hotfix/*`) les reçoivent, et ce sont les seuls où tournent les jobs de déploiement des flows. Un pipeline de branche non protégée ou de MR n'a pas de jeton : un job deploy y échoue (`variable DOMESTIK_CONFIG_TOKEN is unset or empty`).
 
 Ne mettez jamais le jeton dans `DOMESTIK_CONFIG_REPO` : le composant fournit les identifiants à git par un credential helper qui lit `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` au moment de l'appel. Le jeton n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans `.git/config`, ni dans le journal.
 
@@ -82,6 +85,7 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
       # Historique complet : deploy compare les révisions (git merge-base --is-ancestor).
@@ -141,4 +145,4 @@ Voir [le guide de surcharge](../guide-surcharge.md).
 | GitLab Domestik | oui | runner Domestik, sous gVisor |
 | GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
 | GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
-| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

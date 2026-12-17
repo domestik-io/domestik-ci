@@ -68,3 +68,49 @@ setup() {
   contains "$stderr" "no linter configured"
   not_called '^(pip|python)'
 }
+
+# B01 : les scripts tiers (postinstall npm, setup.py, scripts Composer) ne voient aucun secret de
+# déploiement.
+@test "lint never passes the DOMESTIK_* secrets to npm" {
+  touch package.json
+  export_secrets
+  env_dump_stub npm
+  run_script lint
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+@test "lint never passes the DOMESTIK_* secrets to pip" {
+  echo ruff >requirements.txt
+  export_secrets
+  env_dump_stub pip
+  run_script lint
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+@test "lint never passes the DOMESTIK_* secrets to composer" {
+  touch composer.json
+  export_secrets
+  env_dump_stub composer
+  run_script lint
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+@test "lint never passes the DOMESTIK_* secrets to the script input" {
+  export_secrets
+  env_dump_stub custom
+  INPUT_SCRIPT='custom --strict' run_script lint
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}
+
+# Gabarit fastapi : ruff déclaré dans requirements-dev.txt, installé avant le lint.
+@test "lint python installs requirements-dev.txt when ruff is declared there" {
+  touch requirements.txt
+  echo 'ruff==0.8.0' >requirements-dev.txt
+  run_script lint
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npip install -r requirements-dev.txt\npython -m ruff check .')" ]
+}

@@ -74,6 +74,41 @@ if [ "$strategy" = dockerfile ]; then
   exit 0
 fi
 
+# has_build_script PACKAGE_JSON : vrai si l'objet "scripts" de premier niveau de PACKAGE_JSON a une
+# clé "build". jq n'est pas dans les builders Paketo : lecture JSON en awk (POSIX), qui suit les
+# chaînes (échappements compris) et la profondeur des objets et tableaux.
+has_build_script() {
+  awk '
+    { text = text $0 "\n" }
+    END {
+      n = length(text); depth = 0; instr = 0; esc = 0; str = ""; last = ""; key = ""
+      scripts = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(text, i, 1)
+        if (instr) {
+          if (esc) { esc = 0; str = str c }
+          else if (c == "\\") { esc = 1 }
+          else if (c == "\"") { instr = 0; last = str }
+          else { str = str c }
+          continue
+        }
+        if (c == "\"") { instr = 1; str = ""; continue }
+        if (c == ":") { key = last; last = ""
+          if (scripts && depth == 2 && key == "build") found = 1
+          continue }
+        if (c == "{" || c == "[") {
+          depth++
+          if (c == "{" && depth == 2 && key == "scripts") scripts = 1
+          key = ""; continue
+        }
+        if (c == "}" || c == "]") { if (depth == 2) scripts = 0; depth--; key = ""; continue }
+        if (c == ",") { key = ""; last = "" }
+      }
+      exit(found ? 0 : 1)
+    }
+  ' "$1"
+}
+
 build_id="$(input build_id)"
 case "$build_id" in
   *[!A-Za-z0-9_.-]*) die "invalid build_id: $build_id" ;;
@@ -100,6 +135,15 @@ if [ ! -f "$work/platform/env/BP_PHP_WEB_DIR" ] && [ -f "$context_abs/composer.j
   ls "$context_abs"/public/*.php >/dev/null 2>&1; then
   printf 'public' >"$work/platform/env/BP_PHP_WEB_DIR"
   log "php: web directory public/ (BP_PHP_WEB_DIR)"
+fi
+# Node : Paketo ne lance un script npm que s'il est nommé dans BP_NODE_RUN_SCRIPTS. Un script build
+# dans package.json (next build, vite build, tsc…) produit ce que l'application sert : il est lancé
+# par défaut, si BP_NODE_RUN_SCRIPTS n'est pas posé. Pas pour un projet PHP (assets de Laravel :
+# le groupe PHP de Paketo ne lance pas npm).
+if [ ! -f "$work/platform/env/BP_NODE_RUN_SCRIPTS" ] && [ -f "$context_abs/package.json" ] &&
+  [ ! -f "$context_abs/composer.json" ] && has_build_script "$context_abs/package.json"; then
+  printf 'build' >"$work/platform/env/BP_NODE_RUN_SCRIPTS"
+  log "node: running the build script of package.json (BP_NODE_RUN_SCRIPTS=build)"
 fi
 # Le répertoire des couches est inscrit dans l'image (CNB_LAYERS_DIR) : le launcher y lit
 # config/metadata.toml au démarrage. Il ne doit donc pas être sous /tmp, que la plateforme monte en

@@ -30,6 +30,8 @@ Garanties :
 - Un déploiement à la fois par environnement (`resource_group` `domestik-deploy-<env>` sur GitLab, `concurrency` sur GitHub) ; `deploy` refuse une révision plus ancienne que celle en place.
 - Pas de pipeline de tag (les tags `vx.y.z` sont créés par `release-tag`). Sur GitLab, une branche `feature/*` dont la MR est ouverte n'a que le pipeline de MR. La MR de retour vers `develop` après une release est ouverte par l'opérateur Domestik, pas par la CI.
 
+**Prod manuelle sur GitHub** (`prod_approval: manual`) : le job `release` publie la version (image `x.y.z`, tag `vx.y.z`) mais ne déploie rien ; il l'annonce par une annotation (`::notice`) du run. Pour déployer, lancez le workflow sur `main` (onglet Actions, « Run workflow », ou `gh workflow run domestik.yml --ref main`) : le job `deploy-prod-manual` déploie la version du plus grand tag `v<x.y.z>` atteignable depuis `main` (image `x.y.z` du registre, même digest que la promotion), rien d'autre ne tourne. Lancé sur une autre branche, ou en `prod_approval: auto`, le déclenchement ne déploie rien. L'opérateur ajoute le déclencheur `workflow_dispatch:` au fichier du client dans ce mode. Quand l'offre GitHub permet des relecteurs obligatoires, l'environnement `production` ajoute en plus leur validation ; sinon (dépôt privé sur GitHub Free), le déclenchement manuel est le seul arrêt avant la prod.
+
 Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `domestik:build`…) : le client les surcharge par leur nom. Sur GitHub, les jobs du workflow réutilisable s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan, l'image reste sur le runner ; après `test` et `lint`), `deploy-dev`, `deploy-staging`, `changelog`, `release` (étapes `release-version`, `promote`, `release-tag`), `deploy-prod` ou `deploy-prod-manual`, `status`. Le workflow appelle les actions du catalogue en `@v1` : le tag flottant de la version majeure, déplacé à chaque release du catalogue.
 
 ## Entrées
@@ -37,7 +39,7 @@ Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `dom
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stack` | string | `auto` | Stack du dépôt pour `lint` et `test` : `auto` (détection : `go.mod`, `composer.json`, `requirements.txt` ou `pyproject.toml`, `package.json`), `node`, `python`, `php` ou `go`. |
-| `prod_approval` | string | `auto` | `manual` : GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) ; GitHub, le job `deploy-prod-manual` utilise l'environnement `production`, dont la règle d'approbation est posée par l'opérateur. |
+| `prod_approval` | string | `auto` | `manual` : GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) ; GitHub, le merge de release tague et promeut **sans déployer**, et la prod se déploie en lançant le workflow sur `main` (`workflow_dispatch`, job `deploy-prod-manual`, voir « Prod manuelle sur GitHub »). |
 
 ## Sorties
 
@@ -54,10 +56,11 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (push, scan) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config |
-| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (scopes `api` et `write_repository` ; rôle Maintainer si les tags `v*` sont protégés) qui pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) |
+| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur du jeton du repo de config ; sur GitLab, variable protégée ; sur GitHub, variable Actions transmise aux jobs de déploiement |
+| `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et **protégée** : seuls les pipelines des branches protégées la reçoivent. Il pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). **`release/*` et `hotfix/*` doivent être des branches protégées** (l'opérateur les protège) : sur une branche non protégée, le jeton est vide et `domestik:changelog` échoue (`variable DOMESTIK_RELEASE_TOKEN is unset or empty`). |
 
-Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés (DOM-47).
+Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
 
 ## Exemple GitLab
 
@@ -109,6 +112,29 @@ include:
 
 Garder les `needs` si vous redéfinissez un job : `domestik:push` attend `domestik:build`, `domestik:test` et `domestik:lint` (optionnel) ; les déploiements `domestik:test`, `domestik:scan`, `domestik:push` (dev, staging) ou `domestik:release-version`, `domestik:promote` et `domestik:release-tag` (prod) ; `domestik:release-tag` attend `domestik:promote` ; `domestik:changelog` attend le déploiement dev ou staging. Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
 
+Prod manuelle sur GitHub : le fichier du client déclare aussi `workflow_dispatch` (sans entrée) ; c'est ce que l'opérateur écrit avec `prod_approval: manual`.
+
+```yaml github
+# Fichier CI du projet : il vous appartient, Domestik ne le réécrit jamais.
+name: domestik
+on:
+  push:
+    branches: [main, develop, "feature/**", "release/**", "hotfix/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+jobs:
+  domestik:
+    uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1
+    with:
+      stack: node
+      prod_approval: manual
+    secrets: inherit
+```
+
 ## Compatibilité
 
 | Plateforme | Support | Notes |
@@ -116,4 +142,4 @@ Garder les `needs` si vous redéfinissez un job : `domestik:push` attend `domest
 | GitLab Domestik | oui | `include: component:` du CI/CD Catalog |
 | GitLab du client | oui | `include: remote:` du fichier publié d'une version (un seul fichier, sans include imbriqué) |
 | GitHub | oui | runners avec Docker ; le dépôt `domestik-io/domestik-ci` doit être public |
-| Gitea / Forgejo | non vérifié | les workflows réutilisables distants et `gh` (changelog, release-tag) ne sont pas garantis sur Forgejo Actions |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

@@ -48,5 +48,14 @@ status [always]
 == merge domestik/release on main, prod_approval manual
 branch-rules : branch-rules
 release : release-version, promote, release-tag
-deploy-prod-manual [environment production] [needs release] : deploy
+status [always]
+== dispatch on main, prod_approval manual
+branch-rules : branch-rules
+deploy-prod-manual [environment production] : deploy
+status [always]
+== dispatch on main, prod_approval auto
+branch-rules : branch-rules
+status [always]
+== dispatch on fix/x, prod_approval manual
+branch-rules : branch-rules
 status [always]

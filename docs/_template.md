@@ -62,4 +62,4 @@ Comment changer le comportement sans quitter le catalogue (entrée, surcharge du
 | GitLab Domestik | oui | |
 | GitLab du client | oui | `include: remote:` d'une version publiée |
 | GitHub | oui | |
-| Gitea / Forgejo | oui | actions GitHub (Forgejo Actions) |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |

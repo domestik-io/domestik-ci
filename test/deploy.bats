@@ -320,3 +320,69 @@ exec '$REAL_GIT' \"\$@\""
   contains "$stderr" "nothing to deploy"
   [ "$(git -C "$BATS_TEST_TMPDIR/config.git" rev-list --count HEAD)" -eq 1 ]
 }
+
+# M18 : sans identifiants de registre, la lecture anonyme des labels est normale (registre public
+# ou image publique) : un message d'information, pas un avertissement.
+@test "deploy reads image labels anonymously without a warning" {
+  run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "reading image labels anonymously"
+  excludes "$stderr" "warning: no registry credentials"
+}
+
+# Repli workflow_dispatch de GitHub (prod_approval manual) : deploy-prod-manual déploie la version
+# du plus grand tag v<x.y.z> atteignable depuis HEAD, image x.y.z du registre.
+# release_history : dépôt de l'application avec v1.0.0 puis v1.1.0 sur main, et v9.0.0 sur une
+# branche non fusionnée ; images 1.0.0 et 1.1.0 dans le registre.
+release_history() {
+  git init -q .
+  echo 1 >f && git add f && git commit -qm 'feat: one' && git tag v1.0.0
+  V100_IMG=$(make_image 1.0.0 "$(git rev-parse HEAD)")
+  echo 2 >f && git commit -qam 'feat: two' && git tag v1.1.0
+  V110_IMG=$(make_image 1.1.0 "$(git rev-parse HEAD)")
+  git tag not-a-version
+  git checkout -q -b other && echo 9 >f && git commit -qam 'feat: other' && git tag v9.0.0
+  git checkout -q - && echo 3 >g && git add g && git commit -qm 'docs: after the release'
+  unset INPUT_TAG INPUT_DIGEST
+  export INPUT_ENV=prod
+}
+
+@test "deploy version_from latest-tag deploys the highest release tag reachable from HEAD" {
+  release_history
+  INPUT_VERSION_FROM=latest-tag run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "v1.1.0"
+  [ "$(config_file envs/prod/image.yaml | yq .image.tag)" = 1.1.0 ]
+  [ "$(config_file envs/prod/image.yaml | yq .image.digest)" = "$V110_IMG" ]
+  [ "$(commits | head -n 1)" = "chore(prod): deploy 1.1.0" ]
+}
+
+@test "deploy version_from latest-tag fails without a release tag" {
+  git init -q . && echo 1 >f && git add f && git commit -qm 'feat: one'
+  unset INPUT_TAG INPUT_DIGEST
+  INPUT_ENV=prod INPUT_VERSION_FROM=latest-tag run_script deploy
+  [ "$status" -eq 1 ]
+  contains "$stderr" "no release tag"
+  [ "$(commits | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "deploy version_from latest-tag fails when the release image is missing" {
+  release_history
+  git tag v1.2.0
+  INPUT_VERSION_FROM=latest-tag run_script deploy
+  [ "$status" -eq 1 ]
+  contains "$stderr" "1.2.0"
+  [ "$(commits | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "deploy version_from rejects an explicit tag or digest, and unknown values" {
+  release_history
+  INPUT_VERSION_FROM=latest-tag INPUT_TAG=1.0.0 run_script deploy
+  [ "$status" -eq 1 ]
+  INPUT_VERSION_FROM=latest-tag INPUT_DIGEST="$V100_IMG" run_script deploy
+  [ "$status" -eq 1 ]
+  INPUT_VERSION_FROM=newest run_script deploy
+  [ "$status" -eq 1 ]
+  contains "$stderr" "unknown version_from"
+  [ "$(commits | wc -l | tr -d ' ')" -eq 1 ]
+}

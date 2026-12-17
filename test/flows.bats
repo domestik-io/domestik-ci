@@ -250,7 +250,43 @@ blocks() {
     [ "$(yq '.jobs.release.steps[] | select(.id == "promote") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
     [ "$(yq '.jobs.release.steps[] | select(.id == "release-tag") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
     contains "$(yq '.jobs.deploy-prod.if' "$w")" "needs.release.outputs.release == 'true'"
-    contains "$(yq '.jobs.deploy-prod-manual.if' "$w")" "needs.release.outputs.release == 'true'"
+  done
+}
+
+# A01/B08 (contrat C1) : sur GitHub, prod_approval manual ne déploie jamais la prod au merge de
+# release (GitHub Free : pas de relecteur sur l'environnement production) ; seul un
+# workflow_dispatch sur main lance deploy-prod-manual, qui déploie le dernier tag v<x.y.z>.
+@test "github flows deploy prod in manual mode only from a workflow_dispatch on main" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    cond="$(yq '.jobs.deploy-prod-manual.if' "$w")"
+    contains "$cond" "github.event_name == 'workflow_dispatch'"
+    contains "$cond" "github.ref == 'refs/heads/main'"
+    contains "$cond" "inputs.prod_approval == 'manual'"
+    excludes "$cond" "needs.release"
+    [ "$(yq '.jobs.deploy-prod-manual.needs // ""' "$w")" = "" ]
+    [ "$(yq '.jobs.deploy-prod-manual.steps[] | select(.uses == "domestik-io/domestik-ci/actions/deploy@v1") | .with.version_from' "$w")" = latest-tag ]
+    [ "$(yq '.jobs.deploy-prod-manual.steps[] | select(.uses == "domestik-io/domestik-ci/actions/deploy@v1") | .with.tag // ""' "$w")" = "" ]
+    # Le job release tague et promeut, sans jamais déployer.
+    [ "$(yq '[.jobs.release.steps[] | select(.uses // "" | test("actions/deploy@"))] | length' "$w")" = 0 ]
+    contains "$(yq '.jobs.deploy-prod.if' "$w")" "inputs.prod_approval != 'manual'"
+  done
+  need_render
+  for f in gitflow simple; do
+    blocks "$BATS_FILE_TMPDIR/github-$f.txt" >"$BATS_TEST_TMPDIR/blocks"
+    b="$(grep -F "== merge" "$BATS_TEST_TMPDIR/blocks" | grep -F "prod_approval manual")"
+    [ -n "$b" ]
+    contains "$b" "release : release-version, promote, release-tag"
+    excludes "$b" "deploy-prod"
+    b="$(grep -F "== dispatch on main, prod_approval manual |" "$BATS_TEST_TMPDIR/blocks")"
+    contains "$b" "deploy-prod-manual [environment production] : deploy"
+    for j in "| lint" "| test" "| build" "| release " "| deploy-dev" "| deploy-staging" "| changelog" "| deploy-prod "; do
+      excludes "$b" "$j"
+    done
+    while IFS= read -r b; do
+      excludes "$b" "deploy-prod"
+      for j in "| build" "| release " "| deploy-dev" "| deploy-staging" "| changelog"; do excludes "$b" "$j"; done
+    done < <(grep -F "== dispatch" "$BATS_TEST_TMPDIR/blocks" | grep -vF "== dispatch on main, prod_approval manual |")
   done
 }
 
@@ -315,5 +351,46 @@ print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
     [ "$status" -eq 0 ] || { printf '%s : jobs sans garde !cancelled() && !failure() :\n%s\n' "$f" "$output" >&2; return 1; }
+  done
+}
+
+# A14 : l'opérateur pose la variable Actions DOMESTIK_CONFIG_USER (nom d'utilisateur du jeton du
+# repo de config) ; tout job qui reçoit DOMESTIK_CONFIG_TOKEN doit aussi la recevoir.
+@test "github flows pass DOMESTIK_CONFIG_USER to every job that has DOMESTIK_CONFIG_TOKEN" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    jobs="$(yq '.jobs | to_entries | .[] | select(.value.env.DOMESTIK_CONFIG_TOKEN) | .key' "$w")"
+    [ -n "$jobs" ]
+    for j in $jobs; do
+      [ "$(yq ".jobs[\"$j\"].env.DOMESTIK_CONFIG_USER" "$w")" = '${{ vars.DOMESTIK_CONFIG_USER }}' ] \
+        || { echo "$f $j : DOMESTIK_CONFIG_USER absent" >&2; return 1; }
+    done
+  done
+}
+
+# B02 (décision 5) : sur GitLab, le build buildpacks prend jammy-base, et jammy-full seulement
+# pour un projet PHP (composer.json), comme gh-run.sh sur GitHub.
+@test "gitlab build jobs pick the Paketo full builder only for a PHP project" {
+  base="$(sed -n 's/^DOMESTIK_CNB_IMAGE=//p' "$ROOT/images.env")"
+  full="$(sed -n 's/^DOMESTIK_CNB_PHP_IMAGE=//p' "$ROOT/images.env")"
+  contains "$base" builder-jammy-base
+  contains "$full" builder-jammy-full
+  for t in build flow-gitflow flow-simple; do
+    f="$ROOT/templates/$t.yml"
+    j='select(documentIndex == 1) | .["domestik:build"]'
+    [ "$(yq "$j.variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$base" ]
+    [ "$(yq "$j.rules[] | select(.exists // [] | contains([\"composer.json\"])) | .variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$full" ]
+    # La règle PHP vient après toute règle kaniko (un Dockerfile l'emporte sur composer.json), et
+    # when: on_success est la dernière.
+    kaniko="$(sed -n 's/^DOMESTIK_KANIKO_IMAGE=//p' "$ROOT/images.env")"
+    idx() { yq "$j.rules | to_entries | .[] | select(.value.variables.DOMESTIK_BUILD_IMAGE == \"$1\") | .key" "$f"; }
+    php="$(idx "$full")"
+    [ -n "$php" ]
+    [ -n "$(idx "$kaniko")" ]
+    for k in $(idx "$kaniko"); do
+      [ "$k" -lt "$php" ] || { echo "$t : règle kaniko $k après la règle PHP $php" >&2; return 1; }
+    done
+    [ "$(yq "$j.rules | length" "$f")" -eq $((php + 2)) ]
+    [ "$(yq "$j.rules[-1].when" "$f")" = on_success ]
   done
 }

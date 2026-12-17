@@ -8,6 +8,10 @@
 #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
 #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
 #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
+#   version_from  latest-tag : au lieu de tag et digest (qui doivent rester vides), déploie la
+#           version du plus grand tag git v<x.y.z> atteignable depuis HEAD, image <x.y.z> du
+#           registre (tag de release immuable), digest lu avec crane. Échoue sans tag ou sans
+#           image. Repli workflow_dispatch de GitHub (prod_approval manual, job deploy-prod-manual)
 # Comportement :
 #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
 #     pas d'entrée tag : rien à déployer, code 0 ;
@@ -28,7 +32,8 @@
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
-if [ -z "${INPUT_TAG:-}" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
+version_from="$(input version_from "")"
+if [ -z "${INPUT_TAG:-}" ] && [ -z "$version_from" ] && [ "${DOMESTIK_RELEASE:-}" = false ]; then
   log "no release in this pipeline (DOMESTIK_RELEASE=false): nothing to deploy"
   exit 0
 fi
@@ -41,10 +46,20 @@ esac
 case "$env_name" in
   *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
 esac
-tag="$(input tag "${DOMESTIK_TAG:-}")"
-valid_tag "$tag"
-digest="$(input digest "${DOMESTIK_DIGEST:-}")"
-valid_digest "$digest"
+case "$version_from" in
+  '')
+    tag="$(input tag "${DOMESTIK_TAG:-}")"
+    valid_tag "$tag"
+    digest="$(input digest "${DOMESTIK_DIGEST:-}")"
+    valid_digest "$digest"
+    ;;
+  latest-tag)
+    if [ -n "${INPUT_TAG:-}" ] || [ -n "${INPUT_DIGEST:-}" ]; then
+      die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+    fi
+    ;;
+  *) die "unknown version_from: $version_from (latest-tag, or empty)" ;;
+esac
 delay="${DOMESTIK_DEPLOY_RETRY_DELAY:-2}"
 case "$delay" in
   '' | *[!0-9]*) die "invalid DOMESTIK_DEPLOY_RETRY_DELAY: $delay (seconds)" ;;
@@ -74,9 +89,27 @@ mkdir -p "$work/docker"
 if [ -n "${DOMESTIK_REGISTRY:-}" ] && [ -n "${DOMESTIK_REGISTRY_USER:-}" ] && [ -n "${DOMESTIK_REGISTRY_PASSWORD:-}" ]; then
   registry_auth "$work/docker"
 else
-  log "warning: no registry credentials: reading image labels anonymously"
+  log "no registry credentials: reading image labels anonymously"
 fi
 export DOCKER_CONFIG="$work/docker"
+
+# version_from latest-tag : plus grand tag v<x.y.z> atteignable depuis HEAD (tri de version de
+# git), puis digest de l'image <x.y.z> du registre.
+if [ "$version_from" = latest-tag ]; then
+  release=
+  for _t in $(git tag --merged HEAD --list 'v*' --sort=-v:refname 2>/dev/null); do
+    if (valid_version "${_t#v}") 2>/dev/null; then
+      release="$_t"
+      break
+    fi
+  done
+  [ -n "$release" ] || die "no release tag v<x.y.z> reachable from HEAD: nothing to deploy (release first, then run this deployment)"
+  tag="${release#v}"
+  digest="$(crane digest "$DOMESTIK_IMAGE:$tag" 2>"$work/err")" \
+    || die "release image $DOMESTIK_IMAGE:$tag of $release not found: $(head -c 300 "$work/err")"
+  valid_digest "$digest"
+  log "latest release reachable from HEAD: $release ($DOMESTIK_IMAGE:$tag, $digest)"
+fi
 pipeline_commit="$(input revision "${CI_COMMIT_SHA:-${GITHUB_SHA:-}}")"
 
 # revision_of IMAGE_REF : label org.opencontainers.image.revision de l'image (vide si illisible).

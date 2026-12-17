@@ -5,11 +5,11 @@
 Construit l'image de l'application, **sans démon Docker ni privilège** (sur GitLab Domestik, le job tourne sous gVisor). Job `domestik:build`.
 
 - **Dockerfile présent** : kaniko (fork maintenu `osscontainertools/kaniko`) construit l'image sans la pousser et l'écrit dans `image.tar`.
-- **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
+- **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). Builder `paketobuildpacks/builder-jammy-base` (Node, Python, Go ; image de run `run-jammy-base`) ; pour un projet PHP (`composer.json` à la racine du dépôt ou du répertoire de build), `paketobuildpacks/builder-jammy-full`, seul builder Paketo qui embarque le buildpack PHP. Versions épinglées dans `images.env`. lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
 
 Dans les deux cas, l'image porte le label `org.opencontainers.image.revision` : le SHA du commit construit (`$CI_COMMIT_SHA` sur GitLab, `github.sha` sur GitHub). Le composant [promote](promote.md) s'en sert pour vérifier que le code mis en prod est bien celui de l'image validée. Avec kaniko, c'est l'option `--label` ; avec les buildpacks, la variable `BP_OCI_REVISION` de la plateforme, lue par le buildpack Paketo `image-labels`.
 
-Les buildpacks Paketo se configurent par des variables `BP_*` (`BP_NODE_VERSION`, `BP_PHP_SERVER`…) : toutes celles du job (variables CI/CD du projet, ou `variables:` d'un job surchargé) leur sont passées, comme `pack build --env`. Pour un projet PHP (`composer.json`) qui a des fichiers PHP dans `public/` (Laravel, Symfony), `BP_PHP_WEB_DIR` vaut `public` s'il n'est pas posé : le défaut de Paketo, `htdocs`, ferait échouer la détection.
+Les buildpacks Paketo se configurent par des variables `BP_*` (`BP_NODE_VERSION`, `BP_PHP_SERVER`…) : toutes celles du job leur sont passées, comme `pack build --env`, sur GitLab (variables CI/CD du projet, ou `variables:` d'un job surchargé) comme sur GitHub (`env:` du job ou de l'étape, par exemple `BP_NODE_VERSION: ${{ vars.BP_NODE_VERSION }}`). Pour un projet Node (`package.json` sans `composer.json`) dont `package.json` définit un script `build` (`next build`, `vite build`, `tsc`…), `BP_NODE_RUN_SCRIPTS` vaut `build` s'il n'est pas posé : Paketo ne lance aucun script npm sans lui, et une application Next.js n'aurait pas de build. Posez `BP_NODE_RUN_SCRIPTS` (liste de scripts séparés par des virgules) pour en lancer d'autres. Pour un projet PHP (`composer.json`) qui a des fichiers PHP dans `public/` (Laravel, Symfony), `BP_PHP_WEB_DIR` vaut `public` s'il n'est pas posé : le défaut de Paketo, `htdocs`, ferait échouer la détection.
 
 Les couches sont construites dans `/layers` (`CNB_LAYERS_DIR` pour un autre chemin, jamais sous `/tmp`) : ce chemin est inscrit dans l'image, et le launcher y lit `config/metadata.toml` au démarrage. Sous `/tmp`, le volume que la plateforme monte sur `/tmp` les masquerait et l'application ne démarrerait pas.
 
@@ -22,7 +22,7 @@ Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `im
 | `stage` | string | `build` | GitLab seulement : stage du job `domestik:build`. |
 | `context` | string | `.` | Répertoire de build, relatif à la racine du dépôt. |
 | `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile, relatif à la racine du dépôt (ou absolu). |
-| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. |
+| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. Les composants de flow ne l'exposent pas (`auto`) ; le champ `spec.build.strategy` du Project Domestik n'est pas utilisé pour l'instant : kaniko si Dockerfile, buildpacks sinon. |
 
 ## Sorties
 
@@ -110,4 +110,4 @@ Pour utiliser un autre outil de build, remplacez `domestik:build` par votre job,
 | GitLab Domestik | oui | runner Domestik, sous gVisor |
 | GitLab du client | oui | `include: remote:` d'une version publiée ; runner du client avec exécuteur Docker ou Kubernetes |
 | GitHub | oui | runner avec Docker, étape lancée sur l'hôte du runner (pas dans un job `container:`) ; runners hébergés par GitHub : oui |
-| Gitea / Forgejo | non vérifié | actions GitHub (Forgejo Actions) ; act_runner en mode hôte (label `:host`) avec Docker. Le mode conteneur par défaut d'act_runner n'est pas pris en charge |
+| Gitea / Forgejo | non pris en charge | Domestik ne met en place la CI que sur GitLab et GitHub ; les actions ne sont pas vérifiées sur Forgejo Actions |
