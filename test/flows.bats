@@ -353,3 +353,17 @@ PY
     [ "$status" -eq 0 ] || { printf '%s : jobs sans garde !cancelled() && !failure() :\n%s\n' "$f" "$output" >&2; return 1; }
   done
 }
+
+# A14 : l'opérateur pose la variable Actions DOMESTIK_CONFIG_USER (nom d'utilisateur du jeton du
+# repo de config) ; tout job qui reçoit DOMESTIK_CONFIG_TOKEN doit aussi la recevoir.
+@test "github flows pass DOMESTIK_CONFIG_USER to every job that has DOMESTIK_CONFIG_TOKEN" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    jobs="$(yq '.jobs | to_entries | .[] | select(.value.env.DOMESTIK_CONFIG_TOKEN) | .key' "$w")"
+    [ -n "$jobs" ]
+    for j in $jobs; do
+      [ "$(yq ".jobs[\"$j\"].env.DOMESTIK_CONFIG_USER" "$w")" = '${{ vars.DOMESTIK_CONFIG_USER }}' ] \
+        || { echo "$f $j : DOMESTIK_CONFIG_USER absent" >&2; return 1; }
+    done
+  done
+}

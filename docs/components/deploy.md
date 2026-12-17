@@ -41,9 +41,11 @@ Aucune.
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme ; obligatoire avec `version_from` si le dépôt d'image est privé) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot (optionnel, voir ci-dessus) |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, **sans identifiants** : `https://forge.example.com/acme/shop-config.git` |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config |
-| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur associé au jeton (défaut `x-access-token`, exigé par GitHub ; GitLab accepte tout nom non vide avec un project access token) |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config. Posé par l'opérateur : project access token du repo de config (GitLab, scope `write_repository`) |
+| `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur associé au jeton : l'opérateur y met le nom du bot du project access token. Défaut `x-access-token` (exigé par GitHub). Avec un deploy token GitLab, c'est le nom du deploy token, obligatoire : le défaut est refusé. Sur GitHub, à transmettre au job comme le jeton (`${{ vars.DOMESTIK_CONFIG_USER }}`), ce que font les flows |
 | `DOMESTIK_DEPLOY_RETRY_DELAY` | non | base du délai entre deux essais, en secondes (défaut 2, multiplié par le numéro de l'essai) |
+
+Sur GitLab, l'opérateur pose `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_CONFIG_USER` en variables **masquées et protégées** : seuls les pipelines des branches protégées (`main`, `develop`, `release/*`, `hotfix/*`) les reçoivent, et ce sont les seuls où tournent les jobs de déploiement des flows. Un pipeline de branche non protégée ou de MR n'a pas de jeton : un job deploy y échoue (`variable DOMESTIK_CONFIG_TOKEN is unset or empty`).
 
 Ne mettez jamais le jeton dans `DOMESTIK_CONFIG_REPO` : le composant fournit les identifiants à git par un credential helper qui lit `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` au moment de l'appel. Le jeton n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans `.git/config`, ni dans le journal.
 
@@ -83,6 +85,7 @@ jobs:
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
       # Historique complet : deploy compare les révisions (git merge-base --is-ancestor).
