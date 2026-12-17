@@ -50,7 +50,6 @@ status [always]
 == merge release/1.0.0 on main, prod_approval manual
 branch-rules : branch-rules
 release : release-version, promote, release-tag
-deploy-prod-manual [environment production] [needs release] : deploy
 status [always]
 == pull request main -> develop
 branch-rules : branch-rules
@@ -61,4 +60,17 @@ status [always]
 == merge domestik/ci-setup on main (not a release)
 branch-rules : branch-rules
 release : release-version
+status [always]
+== dispatch on main, prod_approval manual
+branch-rules : branch-rules
+deploy-prod-manual [environment production] : deploy
+status [always]
+== dispatch on main, prod_approval auto
+branch-rules : branch-rules
+status [always]
+== dispatch on develop, prod_approval manual
+branch-rules : branch-rules
+status [always]
+== dispatch on release/1.0.0, prod_approval manual
+branch-rules : branch-rules
 status [always]

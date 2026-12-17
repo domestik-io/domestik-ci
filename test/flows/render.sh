@@ -32,7 +32,9 @@ gcl() {
 
 # Événements : nom ; branche du push (vide pour une MR) ; message du commit ; source ; cible ;
 # prod_approval ; release (sortie de release-version que les scripts calculeraient : true, false,
-# ou vide hors main ; GitHub seulement, GitLab la lit dans le dotenv au moment du job).
+# ou vide hors main ; GitHub seulement, GitLab la lit dans le dotenv au moment du job) ; événement
+# (vide : push ou MR selon la branche ; dispatch : workflow_dispatch, GitHub seulement, repli de
+# prod_approval manual).
 events() {
   if [ "$flow" = gitflow ]; then
     cat <<'EOF'
@@ -47,6 +49,10 @@ merge release/1.0.0 on main|main|Merge branch 'release/1.0.0' into 'main'|||auto
 merge release/1.0.0 on main, prod_approval manual|main|Merge branch 'release/1.0.0' into 'main'|||manual|true
 merge request main -> develop||Merge branch 'release/1.0.0' into 'main'|main|develop|auto|
 merge domestik/ci-setup on main (not a release)|main|Merge branch 'domestik/ci-setup' into 'main'|||auto|false
+dispatch on main, prod_approval manual|main||||manual||dispatch
+dispatch on main, prod_approval auto|main||||auto||dispatch
+dispatch on develop, prod_approval manual|develop||||manual||dispatch
+dispatch on release/1.0.0, prod_approval manual|release/1.0.0||||manual||dispatch
 EOF
   else
     cat <<'EOF'
@@ -59,6 +65,9 @@ merge request domestik/release -> main||chore(release): 1.1.0|domestik/release|m
 merge domestik/release on main|main|Merge branch 'domestik/release' into 'main'|||auto|true
 squash domestik/release on main|main|chore(release): 1.1.0|||auto|true
 merge domestik/release on main, prod_approval manual|main|Merge branch 'domestik/release' into 'main'|||manual|true
+dispatch on main, prod_approval manual|main||||manual||dispatch
+dispatch on main, prod_approval auto|main||||auto||dispatch
+dispatch on fix/x, prod_approval manual|fix/x||||manual||dispatch
 EOF
   fi
 }
@@ -97,11 +106,15 @@ render_gitlab() {
 }
 
 render_github() {
-  local name="$1" branch="$2" msg="$3" src="$4" dst="$5" approval="$6" release="$7"
+  local name="$1" branch="$2" msg="$3" src="$4" dst="$5" approval="$6" release="$7" event="$8"
   yq -o=json "$root/.github/workflows/$flow.yml" >"$tmp/wf.json"
-  if [ -n "$branch" ]; then
+  if [ "$event" = dispatch ]; then
+    jq -n --arg b "$branch" --arg a "$approval" \
+      '{github: {event_name: "workflow_dispatch", ref_name: $b, ref: ("refs/heads/" + $b), repository_owner: "acme"},
+        inputs: {stack: "node", prod_approval: $a}}'
+  elif [ -n "$branch" ]; then
     jq -n --arg b "$branch" --arg m "$msg" --arg a "$approval" --arg r "$release" \
-      '{github: {event_name: "push", ref_name: $b, repository_owner: "acme", event: {head_commit: {message: $m}}},
+      '{github: {event_name: "push", ref_name: $b, ref: ("refs/heads/" + $b), repository_owner: "acme", event: {head_commit: {message: $m}}},
         inputs: {stack: "node", prod_approval: $a},
         steps: {"release-version": {outputs: {release: $r}}}, job_outputs: {release: {release: $r}}}'
   else
@@ -113,12 +126,12 @@ render_github() {
 }
 
 # GitHub : les messages de merge sont ceux de GitHub.
-events | while IFS='|' read -r name branch msg src dst approval release; do
+events | while IFS='|' read -r name branch msg src dst approval release event; do
   if [ "$platform" = github ]; then
     msg="$(printf '%s' "$msg" | sed "s#^Merge branch '\\([^']*\\)' into '[^']*'#Merge pull request \\#7 from acme/\\1#")"
     name="$(printf '%s' "$name" | sed 's/merge request/pull request/')"
-    render_github "$name" "$branch" "$msg" "$src" "$dst" "$approval" "$release"
-  else
+    render_github "$name" "$branch" "$msg" "$src" "$dst" "$approval" "$release" "$event"
+  elif [ "$event" != dispatch ]; then
     render_gitlab "$name" "$branch" "$msg" "$src" "$dst" "$approval"
   fi
 done

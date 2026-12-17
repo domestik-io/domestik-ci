@@ -5,11 +5,14 @@ inputs:
     description: Environnement (dossier envs/<env>/ du repo de config).
     required: true
   tag:
-    description: Tag de l'image déployée.
-    required: true
+    description: Tag de l'image déployée ; vide avec version_from.
+    default: ""
   digest:
-    description: Digest (sha256:…) de l'image, sortie digest de push ou promote.
-    required: true
+    description: Digest (sha256:…) de l'image, sortie digest de push ou promote ; vide avec version_from.
+    default: ""
+  version_from:
+    description: "latest-tag : déploie la version du plus grand tag v<x.y.z> atteignable depuis le commit (image x.y.z du registre), au lieu de tag et digest."
+    default: ""
 runs:
   using: composite
   steps:
@@ -18,5 +21,6 @@ runs:
         INPUT_ENV: ${{ inputs.env }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DIGEST: ${{ inputs.digest }}
+        INPUT_VERSION_FROM: ${{ inputs.version_from }}
         INPUT_REVISION: ${{ github.sha }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" deploy

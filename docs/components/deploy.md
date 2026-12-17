@@ -24,8 +24,9 @@ Si deux pipelines déploient en même temps (dev et prod, par exemple) et que le
 |---|---|---|---|
 | `stage` | string | `deploy` | GitLab seulement : stage du job `domestik:deploy`. |
 | `env` | string | obligatoire | Environnement : dossier `envs/<env>/` du repo de config (minuscules, chiffres, tirets). |
-| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
-| `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire | Digest (`sha256:…`) de l'image déployée. |
+| `tag` | string | GitLab : `dev-$CI_COMMIT_SHORT_SHA` ; GitHub : obligatoire sans `version_from` | Tag de l'image déployée. Vide : `DOMESTIK_TAG`, publié avec `DOMESTIK_DIGEST` par `push` ou `promote` (c'est ce que font les composants de flow). |
+| `digest` | string | GitLab : `DOMESTIK_DIGEST` de `push` ou `promote` ; GitHub : obligatoire sans `version_from` | Digest (`sha256:…`) de l'image déployée. |
+| `version_from` | `latest-tag` \| vide | vide | Action GitHub seulement. `latest-tag` : au lieu de `tag` et `digest` (à laisser vides), déploie la version du plus grand tag git `v<x.y.z>` atteignable depuis le commit, image `<x.y.z>` du registre (tag de release immuable dans Harbor), digest lu dans le registre. Échoue sans tag `v<x.y.z>` ou sans l'image. C'est le job `deploy-prod-manual` des flows GitHub (`prod_approval: manual`, lancé par `workflow_dispatch`). |
 
 ## Sorties
 
@@ -37,7 +38,7 @@ Aucune.
 |---|---|---|
 | `DOMESTIK_IMAGE` | non | dépôt de l'image, écrit dans `image.repository` |
 | `DOMESTIK_REGISTRY` | non | registre Harbor, pour lire les labels des images (optionnel) |
-| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme et avertissement) |
+| `DOMESTIK_REGISTRY_USER` | oui | robot Harbor, droit de lecture (optionnel : sans identifiants, lecture anonyme ; obligatoire avec `version_from` si le dépôt d'image est privé) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot (optionnel, voir ci-dessus) |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, **sans identifiants** : `https://forge.example.com/acme/shop-config.git` |
 | `DOMESTIK_CONFIG_TOKEN` | oui | jeton avec le droit d'écrire dans le repo de config |

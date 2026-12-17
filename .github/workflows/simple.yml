@@ -9,7 +9,9 @@
 #                                   changelog (ouvre ou met à jour la PR de release)
 #   merge de la PR de release       branch-rules, release (release-version depuis CHANGELOG.md,
 #                                   promote de l'image dev de la base de la PR de release,
-#                                   release-tag), deploy-prod
+#                                   release-tag), deploy-prod (pas en prod_approval manual)
+#   workflow_dispatch sur main      branch-rules, deploy-prod-manual (prod_approval manual seulement :
+#                                   dernier tag v<x.y.z>, environnement production)
 #   toujours                        status
 #
 # Merge de release : message du commit de tête qui commence par « chore(release): » (squash,
@@ -28,7 +30,7 @@ on:
         type: string
         default: auto
       prod_approval:
-        description: "auto, ou manual : le déploiement en prod passe par l'environnement production (approbation)."
+        description: "auto, ou manual : la prod se déploie par un workflow_dispatch sur main (job deploy-prod-manual, environnement production), jamais au merge de release."
         type: string
         default: auto
     secrets:
@@ -240,6 +242,11 @@ jobs:
         uses: domestik-io/domestik-ci/actions/release-tag@v1
         with:
           mode: simple
+      # prod_approval manual : rien n'est déployé ici, la prod attend un workflow_dispatch sur main.
+      - if: steps.release-version.outputs.release == 'true' && inputs.prod_approval == 'manual'
+        env:
+          VERSION: ${{ steps.release-version.outputs.version }}
+        run: echo "::notice title=domestik::release $VERSION published; prod_approval is manual, run this workflow on main (workflow_dispatch) to deploy it to production"
 
   deploy-prod:
     if: needs.release.outputs.release == 'true' && inputs.prod_approval != 'manual'
@@ -267,11 +274,13 @@ jobs:
           tag: ${{ needs.release.outputs.tag }}
           digest: ${{ needs.release.outputs.digest }}
 
-  # prod_approval: manual : l'environnement production porte la règle d'approbation (posée par
-  # l'opérateur) ; le job attend qu'un relecteur l'approuve.
+  # prod_approval: manual : la prod ne part jamais au merge de release (le job release tague et
+  # promeut sans déployer). Elle se déploie par un workflow_dispatch sur main, déclencheur que
+  # l'opérateur ajoute au fichier du client dans ce mode : version du plus grand tag v<x.y.z>
+  # atteignable depuis main, image x.y.z du registre (deploy, version_from: latest-tag). Avec des
+  # relecteurs (offre GitHub payante), l'environnement production ajoute leur validation.
   deploy-prod-manual:
-    if: needs.release.outputs.release == 'true' && inputs.prod_approval == 'manual'
-    needs: [release]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prod_approval == 'manual'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production
@@ -286,6 +295,7 @@ jobs:
       DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
       DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     steps:
+      # Historique complet et tags : version_from cherche le dernier tag v<x.y.z>.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -293,8 +303,7 @@ jobs:
       - uses: domestik-io/domestik-ci/actions/deploy@v1
         with:
           env: prod
-          tag: ${{ needs.release.outputs.tag }}
-          digest: ${{ needs.release.outputs.digest }}
+          version_from: latest-tag
 
   # Check requis unique : « domestik / status » (job « domestik » du fichier du client). Échoue si
   # un job a échoué ou a été annulé ; les jobs sautés par le flow ne comptent pas.

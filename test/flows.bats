@@ -250,7 +250,43 @@ blocks() {
     [ "$(yq '.jobs.release.steps[] | select(.id == "promote") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
     [ "$(yq '.jobs.release.steps[] | select(.id == "release-tag") | .if' "$w")" = "steps.release-version.outputs.release == 'true'" ]
     contains "$(yq '.jobs.deploy-prod.if' "$w")" "needs.release.outputs.release == 'true'"
-    contains "$(yq '.jobs.deploy-prod-manual.if' "$w")" "needs.release.outputs.release == 'true'"
+  done
+}
+
+# A01/B08 (contrat C1) : sur GitHub, prod_approval manual ne déploie jamais la prod au merge de
+# release (GitHub Free : pas de relecteur sur l'environnement production) ; seul un
+# workflow_dispatch sur main lance deploy-prod-manual, qui déploie le dernier tag v<x.y.z>.
+@test "github flows deploy prod in manual mode only from a workflow_dispatch on main" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    cond="$(yq '.jobs.deploy-prod-manual.if' "$w")"
+    contains "$cond" "github.event_name == 'workflow_dispatch'"
+    contains "$cond" "github.ref == 'refs/heads/main'"
+    contains "$cond" "inputs.prod_approval == 'manual'"
+    excludes "$cond" "needs.release"
+    [ "$(yq '.jobs.deploy-prod-manual.needs // ""' "$w")" = "" ]
+    [ "$(yq '.jobs.deploy-prod-manual.steps[] | select(.uses == "domestik-io/domestik-ci/actions/deploy@v1") | .with.version_from' "$w")" = latest-tag ]
+    [ "$(yq '.jobs.deploy-prod-manual.steps[] | select(.uses == "domestik-io/domestik-ci/actions/deploy@v1") | .with.tag // ""' "$w")" = "" ]
+    # Le job release tague et promeut, sans jamais déployer.
+    [ "$(yq '[.jobs.release.steps[] | select(.uses // "" | test("actions/deploy@"))] | length' "$w")" = 0 ]
+    contains "$(yq '.jobs.deploy-prod.if' "$w")" "inputs.prod_approval != 'manual'"
+  done
+  need_render
+  for f in gitflow simple; do
+    blocks "$BATS_FILE_TMPDIR/github-$f.txt" >"$BATS_TEST_TMPDIR/blocks"
+    b="$(grep -F "== merge" "$BATS_TEST_TMPDIR/blocks" | grep -F "prod_approval manual")"
+    [ -n "$b" ]
+    contains "$b" "release : release-version, promote, release-tag"
+    excludes "$b" "deploy-prod"
+    b="$(grep -F "== dispatch on main, prod_approval manual |" "$BATS_TEST_TMPDIR/blocks")"
+    contains "$b" "deploy-prod-manual [environment production] : deploy"
+    for j in "| lint" "| test" "| build" "| release " "| deploy-dev" "| deploy-staging" "| changelog" "| deploy-prod "; do
+      excludes "$b" "$j"
+    done
+    while IFS= read -r b; do
+      excludes "$b" "deploy-prod"
+      for j in "| build" "| release " "| deploy-dev" "| deploy-staging" "| changelog"; do excludes "$b" "$j"; done
+    done < <(grep -F "== dispatch" "$BATS_TEST_TMPDIR/blocks" | grep -vF "== dispatch on main, prod_approval manual |")
   done
 }
 

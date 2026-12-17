@@ -30,6 +30,8 @@ Garanties :
 - Un déploiement à la fois par environnement (`resource_group` `domestik-deploy-<env>` sur GitLab, `concurrency` sur GitHub) ; `deploy` refuse une révision plus ancienne que celle en place.
 - Pas de pipeline de tag (les tags `vx.y.z` sont créés par `release-tag`). Sur GitLab, une branche `feature/*` dont la MR est ouverte n'a que le pipeline de MR. La MR de retour vers `develop` après une release est ouverte par l'opérateur Domestik, pas par la CI.
 
+**Prod manuelle sur GitHub** (`prod_approval: manual`) : le job `release` publie la version (image `x.y.z`, tag `vx.y.z`) mais ne déploie rien ; il l'annonce dans le résumé du run. Pour déployer, lancez le workflow sur `main` (onglet Actions, « Run workflow », ou `gh workflow run domestik.yml --ref main`) : le job `deploy-prod-manual` déploie la version du plus grand tag `v<x.y.z>` atteignable depuis `main` (image `x.y.z` du registre, même digest que la promotion), rien d'autre ne tourne. Lancé sur une autre branche, ou en `prod_approval: auto`, le déclenchement ne déploie rien. L'opérateur ajoute le déclencheur `workflow_dispatch:` au fichier du client dans ce mode. Quand l'offre GitHub permet des relecteurs obligatoires, l'environnement `production` ajoute en plus leur validation ; sinon (dépôt privé sur GitHub Free), le déclenchement manuel est le seul arrêt avant la prod.
+
 Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `domestik:build`…) : le client les surcharge par leur nom. Sur GitHub, les jobs du workflow réutilisable s'appellent `branch-rules`, `lint`, `test`, `build` (build, push et scan, l'image reste sur le runner ; après `test` et `lint`), `deploy-dev`, `deploy-staging`, `changelog`, `release` (étapes `release-version`, `promote`, `release-tag`), `deploy-prod` ou `deploy-prod-manual`, `status`. Le workflow appelle les actions du catalogue en `@v1` : le tag flottant de la version majeure, déplacé à chaque release du catalogue.
 
 ## Entrées
@@ -37,7 +39,7 @@ Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `dom
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stack` | string | `auto` | Stack du dépôt pour `lint` et `test` : `auto` (détection : `go.mod`, `composer.json`, `requirements.txt` ou `pyproject.toml`, `package.json`), `node`, `python`, `php` ou `go`. |
-| `prod_approval` | string | `auto` | `manual` : GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) ; GitHub, le job `deploy-prod-manual` utilise l'environnement `production`, dont la règle d'approbation est posée par l'opérateur. |
+| `prod_approval` | string | `auto` | `manual` : GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) ; GitHub, le merge de release tague et promeut **sans déployer**, et la prod se déploie en lançant le workflow sur `main` (`workflow_dispatch`, job `deploy-prod-manual`, voir « Prod manuelle sur GitHub »). |
 
 ## Sorties
 
@@ -108,6 +110,29 @@ include:
 ```
 
 Garder les `needs` si vous redéfinissez un job : `domestik:push` attend `domestik:build`, `domestik:test` et `domestik:lint` (optionnel) ; les déploiements `domestik:test`, `domestik:scan`, `domestik:push` (dev, staging) ou `domestik:release-version`, `domestik:promote` et `domestik:release-tag` (prod) ; `domestik:release-tag` attend `domestik:promote` ; `domestik:changelog` attend le déploiement dev ou staging. Sur GitHub, un workflow réutilisable ne se surcharge pas job par job : ajoutez vos jobs à côté du job `domestik`, ou remplacez-le par les actions unitaires. Les trois cas sont dans [le guide de surcharge](../guide-surcharge.md).
+
+Prod manuelle sur GitHub : le fichier du client déclare aussi `workflow_dispatch` (sans entrée) ; c'est ce que l'opérateur écrit avec `prod_approval: manual`.
+
+```yaml github
+# Fichier CI du projet : il vous appartient, Domestik ne le réécrit jamais.
+name: domestik
+on:
+  push:
+    branches: [main, develop, "feature/**", "release/**", "hotfix/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+jobs:
+  domestik:
+    uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1
+    with:
+      stack: node
+      prod_approval: manual
+    secrets: inherit
+```
 
 ## Compatibilité
 
