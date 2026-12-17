@@ -2579,8 +2579,9 @@ workflow:
           valid_digest "$digest"
           ;;
         latest-tag)
-          [ -z "${INPUT_TAG:-}" ] && [ -z "${INPUT_DIGEST:-}" ] \
-            || die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          if [ -n "${INPUT_TAG:-}" ] || [ -n "${INPUT_DIGEST:-}" ]; then
+            die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          fi
           ;;
         *) die "unknown version_from: $version_from (latest-tag, or empty)" ;;
       esac
@@ -3084,8 +3085,9 @@ workflow:
           valid_digest "$digest"
           ;;
         latest-tag)
-          [ -z "${INPUT_TAG:-}" ] && [ -z "${INPUT_DIGEST:-}" ] \
-            || die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          if [ -n "${INPUT_TAG:-}" ] || [ -n "${INPUT_DIGEST:-}" ]; then
+            die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          fi
           ;;
         *) die "unknown version_from: $version_from (latest-tag, or empty)" ;;
       esac
@@ -5540,8 +5542,9 @@ workflow:
           valid_digest "$digest"
           ;;
         latest-tag)
-          [ -z "${INPUT_TAG:-}" ] && [ -z "${INPUT_DIGEST:-}" ] \
-            || die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          if [ -n "${INPUT_TAG:-}" ] || [ -n "${INPUT_DIGEST:-}" ]; then
+            die "version_from latest-tag reads the tag and the digest itself: leave the tag and digest inputs empty"
+          fi
           ;;
         *) die "unknown version_from: $version_from (latest-tag, or empty)" ;;
       esac
