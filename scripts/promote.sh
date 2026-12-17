@@ -17,7 +17,10 @@
 #                               HEAD^2^1 (premier parent de la branche domestik/release fusionnée),
 #                               HEAD^1 sans merge commit (squash, fast-forward). C'est l'image du
 #                               merge de travail sur main d'où la MR de release est partie ; si main
-#                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple)
+#                               a avancé depuis, le contrôle du code ci-dessous fait échouer (Simple).
+#                               L'image doit aussi être celle que dev fait tourner : même digest que
+#                               envs/dev/image.yaml du repo de config (squash, rebase : la tête de
+#                               main a pu échouer au scan ou ne pas être encore déployée)
 #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
 #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
 #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
@@ -29,8 +32,10 @@
 # composant échoue : on ne reconstruit jamais entre la validation et la prod.
 # Sorties : digest (sha256:…) sur stdout et dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_DIGEST) ;
 # tag de release dans $DOMESTIK_OUTPUT (GitLab : DOMESTIK_TAG, tag par défaut de deploy).
-# Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD.
-# Outils : crane, git (installés avec apk s'ils manquent, dans l'image alpine du job).
+# Variables : DOMESTIK_IMAGE, DOMESTIK_REGISTRY, DOMESTIK_REGISTRY_USER, DOMESTIK_REGISTRY_PASSWORD ;
+# candidate_from parent : DOMESTIK_CONFIG_REPO, DOMESTIK_CONFIG_TOKEN, DOMESTIK_CONFIG_USER (défaut
+# x-access-token), lecture du repo de config.
+# Outils : crane, git ; yq en mode parent (installés avec apk s'ils manquent, image alpine du job).
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -54,7 +59,12 @@ case "$candidate_from:$candidate_tag" in
   *) die "unknown candidate_from: $candidate_from (rc or parent)" ;;
 esac
 if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
-ensure_pkgs crane git
+if [ "$candidate_from" = parent ]; then
+  need_env DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+  ensure_pkgs crane git yq
+else
+  ensure_pkgs crane git
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -158,6 +168,24 @@ if [ -s "$work/code" ]; then
   die "code differs from the validated image: $src is not built from this code; we never rebuild between validation and prod. Build a new candidate (rc) image from this code."
 fi
 log "code identical to the validated image ($commit), apart from CHANGELOG.md"
+
+# Mode parent : l'image candidate doit être celle que dev fait tourner (envs/dev/image.yaml du repo
+# de config, même digest) : elle a passé test, scan et deploy-dev. Identifiants par credential
+# helper (ni URL, ni ligne de commande), comme deploy.
+if [ "$candidate_from" = parent ]; then
+  export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
+  # shellcheck disable=SC2016 # développé par le shell du helper, pas ici
+  helper='!f() { test "$1" = get || exit 0; printf "username=%s\npassword=%s\n" "$DOMESTIK_CONFIG_USER" "$DOMESTIK_CONFIG_TOKEN"; }; f'
+  git -c credential.helper= -c "credential.helper=$helper" \
+    clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$work/config" 2>"$work/err" </dev/null \
+    || die "cannot clone the config repo to check the image deployed in dev: $(head -c 500 "$work/err")"
+  dev_digest=
+  if [ -f "$work/config/envs/dev/image.yaml" ]; then
+    dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/envs/dev/image.yaml" 2>/dev/null || true)"
+  fi
+  [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev (envs/dev/image.yaml of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
+  log "candidate is the image deployed in dev ($digest)"
+fi
 
 # Tag de release déjà présent (pipeline relancé) : accepté s'il pointe déjà sur la même image.
 if existing="$(crane digest "$dst" 2>/dev/null)"; then

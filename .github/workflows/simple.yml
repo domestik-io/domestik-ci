@@ -218,6 +218,10 @@ jobs:
       DOMESTIK_IMAGE: ${{ vars.DOMESTIK_IMAGE }}
       DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
       DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      # promote (candidate_from parent) lit envs/dev/image.yaml : l'image promue est celle de dev.
+      DOMESTIK_CONFIG_REPO: ${{ vars.DOMESTIK_CONFIG_REPO }}
+      DOMESTIK_CONFIG_USER: ${{ vars.DOMESTIK_CONFIG_USER }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
     outputs:
       release: ${{ steps.release-version.outputs.release }}
       tag: ${{ steps.promote.outputs.tag }}

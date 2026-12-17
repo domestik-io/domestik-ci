@@ -151,10 +151,25 @@ rc() {
   contains "$stderr" "no 2.0.0-rc.<n> image"
 }
 
+# dev_deployed DIGEST : repo de config (dépôt nu local) dont envs/dev/image.yaml désigne l'image
+# DIGEST de DOMESTIK_IMAGE (dernier déploiement en dev) ; exporte DOMESTIK_CONFIG_REPO et le jeton.
+dev_deployed() {
+  local seed="$BATS_TEST_TMPDIR/config-seed"
+  rm -rf "$seed" "$BATS_TEST_TMPDIR/config.git"
+  git init -q "$seed"
+  mkdir -p "$seed/envs/dev" "$seed/envs/prod"
+  printf 'image:\n  repository: %s\n  tag: dev-x\n  digest: %s\n' "$DOMESTIK_IMAGE" "$1" >"$seed/envs/dev/image.yaml"
+  printf 'resources: {}\n' >"$seed/envs/prod/values.domestik.yaml"
+  git -C "$seed" add . && git -C "$seed" commit -qm init
+  git clone -q --bare "$seed" "$BATS_TEST_TMPDIR/config.git"
+  export DOMESTIK_CONFIG_REPO="file://$BATS_TEST_TMPDIR/config.git" DOMESTIK_CONFIG_TOKEN=c0nf1g
+}
+
 @test "promote takes the dev image of the commit before the release merge" {
   short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
   crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
   echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  dev_deployed "$RC_DIGEST"
   INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
   [ "$status" -eq 0 ]
   [ "$output" = "$RC_DIGEST" ]
@@ -212,6 +227,7 @@ label() {
   crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
   git checkout -q -b domestik/release && echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
   git checkout -q "$main" && git merge -q --no-ff -m "Merge branch 'domestik/release' into 'main'" domestik/release
+  dev_deployed "$RC_DIGEST"
   INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
   [ "$status" -eq 0 ]
   [ "$output" = "$RC_DIGEST" ]
@@ -228,6 +244,7 @@ label() {
   crane mutate --label "org.opencontainers.image.revision=$newer" -t "$DOMESTIK_IMAGE:dev-$(printf '%s' "$newer" | cut -c1-8)" "$DOMESTIK_IMAGE:base" >/dev/null 2>&1
   crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$(printf '%s' "$CANDIDATE" | cut -c1-8)" >/dev/null 2>&1
   git merge -q --no-ff -m "Merge branch 'domestik/release' into 'main'" domestik/release
+  dev_deployed "$RC_DIGEST"
   INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
   [ "$status" -eq 1 ]
   contains "$stderr" "candidate: dev-$(printf '%s' "$CANDIDATE" | cut -c1-8)"
@@ -335,4 +352,39 @@ release_branch() {
   [ "$status" -eq 1 ]
   contains "$stderr" "cannot fetch"
   contains "$stderr" "no 1.0.0-rc.<n> image built from the merged release branch"
+}
+
+# B07 (contrat C3) : en mode parent, l'image candidate doit être celle que dev fait tourner
+# (envs/dev/image.yaml du repo de config, même digest). Un squash promeut sinon la tête de main,
+# dont l'image a pu échouer au scan ou ne pas encore être déployée.
+@test "promote parent refuses an image not deployed in dev" {
+  short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  dev_deployed "sha256:$(printf '%064d' 7)"
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "envs/dev/image.yaml"
+  contains "$stderr" "deployed in dev"
+  excludes "$stderr$output" c0nf1g
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}
+
+@test "promote parent refuses when dev has no deployed image" {
+  short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  dev_deployed ""
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "deployed in dev"
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}
+
+@test "promote rc does not need the config repo" {
+  unset DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+  run_script promote
+  [ "$status" -eq 0 ]
 }
