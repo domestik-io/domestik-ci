@@ -216,3 +216,18 @@ platform_env_creator() {
   [ "$status" -eq 0 ]
   not_called "^BP_NODE_RUN_SCRIPTS="
 }
+
+# Lecture de package.json sans jq (absent des builders Paketo) : accolades et guillemets dans les
+# valeurs, build ailleurs qu'en scripts.
+@test "build buildpack finds the build script among scripts with braces, quotes and nesting" {
+  platform_env_creator
+  printf '{\n  "name": "web",\n  "config": {"build": "not a script"},\n  "scripts": {\n    "lint": "eslint \\"{src,test}/**\\" --ext .ts",\n    "x": "echo \\\\\\"}\\"",\n    "build": "next build"\n  }\n}\n' >package.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_NODE_RUN_SCRIPTS=build$"
+  : >"$CALLS"
+  printf '{"config": {"scripts": {"build": "x"}}, "scripts": {"lint": "a {b} c"}, "build": "y"}\n' >package.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  not_called "^BP_NODE_RUN_SCRIPTS="
+}
