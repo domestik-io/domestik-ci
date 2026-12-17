@@ -367,3 +367,21 @@ PY
     done
   done
 }
+
+# B02 (décision 5) : sur GitLab, le build buildpacks prend jammy-base, et jammy-full seulement
+# pour un projet PHP (composer.json), comme gh-run.sh sur GitHub.
+@test "gitlab build jobs pick the Paketo full builder only for a PHP project" {
+  base="$(sed -n 's/^DOMESTIK_CNB_IMAGE=//p' "$ROOT/images.env")"
+  full="$(sed -n 's/^DOMESTIK_CNB_PHP_IMAGE=//p' "$ROOT/images.env")"
+  contains "$base" builder-jammy-base
+  contains "$full" builder-jammy-full
+  for t in build flow-gitflow flow-simple; do
+    f="$ROOT/templates/$t.yml"
+    j='select(documentIndex == 1) | .["domestik:build"]'
+    [ "$(yq "$j.variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$base" ]
+    [ "$(yq "$j.rules[] | select(.exists // [] | contains([\"composer.json\"])) | .variables.DOMESTIK_BUILD_IMAGE" "$f")" = "$full" ]
+    # La règle PHP vient après celle du Dockerfile (kaniko l'emporte) et avant when: on_success.
+    [ "$(yq "[$j.rules[] | .variables.DOMESTIK_BUILD_IMAGE // \"-\"] | join(\" \")" "$f" | grep -o "$full")" = "$full" ]
+    [ "$(yq "$j.rules[-1].when" "$f")" = on_success ]
+  done
+}

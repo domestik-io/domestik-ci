@@ -16,7 +16,7 @@ setup() {
 RUN_SH='sh -c umask 0000 && exec sh "[$]0" /domestik-ci/scripts'
 
 image_of() {
-  sed -n 's/^\(DOMESTIK_[A-Z]*_IMAGE\)=\(.*\)/\1 \2/p' "$ROOT/images.env" | awk -v k="$1" '$1 == k { print $2 }'
+  sed -n 's/^\(DOMESTIK_[A-Z_]*_IMAGE\)=\(.*\)/\1 \2/p' "$ROOT/images.env" | awk -v k="$1" '$1 == k { print $2 }'
 }
 
 @test "gh-run runs the component script in its image with the workspace mounted" {
@@ -154,4 +154,46 @@ image_of() {
   called " $(image_of DOMESTIK_ALPINE_IMAGE) $RUN_SH/branch-rules.sh$"
   called " -e INPUT_FLOW "
   not_called " -e DOMESTIK_(RELEASE|REGISTRY)"
+}
+
+# B02 (décision 5) : jammy-base par défaut, jammy-full (seul builder Paketo avec PHP) pour un
+# projet PHP (composer.json dans le répertoire de build).
+@test "gh-run picks the Paketo base builder without composer.json, the full builder with it" {
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_IMAGE) $RUN_SH/build.sh$"
+  contains "$(image_of DOMESTIK_CNB_IMAGE)" builder-jammy-base
+  : >"$CALLS"
+  echo '{}' >"$WORK/composer.json"
+  export DOMESTIK_REGISTRY_PASSWORD=s3cr3t
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_PHP_IMAGE) $RUN_SH/build.sh$"
+  contains "$(image_of DOMESTIK_CNB_PHP_IMAGE)" builder-jammy-full
+  called " -e DOMESTIK_REGISTRY_PASSWORD "
+  rm "$WORK/composer.json"; : >"$CALLS"
+  mkdir "$WORK/app" && echo '{}' >"$WORK/app/composer.json"
+  INPUT_CONTEXT=app run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_PHP_IMAGE) $RUN_SH/build.sh$"
+}
+
+# B10 : les variables BP_* du job configurent les buildpacks, sur GitHub comme sur GitLab.
+@test "gh-run passes BP_* to a buildpack build only" {
+  export BP_NODE_VERSION=22 BP_PHP_SERVER=nginx
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  called " -e BP_NODE_VERSION "
+  called " -e BP_PHP_SERVER "
+  excludes "$(cat "$CALLS")" "BP_NODE_VERSION=22"
+  : >"$CALLS"
+  touch "$WORK/Dockerfile"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" build
+  [ "$status" -eq 0 ]
+  not_called " -e BP_"
+  rm "$WORK/Dockerfile"; : >"$CALLS"
+  touch "$WORK/go.mod"
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" test
+  [ "$status" -eq 0 ]
+  not_called " -e BP_"
 }

@@ -49,7 +49,12 @@ case "$component" in
     if [ "$strategy" = dockerfile ] || { [ "$strategy" = auto ] && [ -f "$(input dockerfile Dockerfile)" ]; }; then
       image="$DOMESTIK_KANIKO_IMAGE"
     else
-      image="$DOMESTIK_CNB_IMAGE"
+      # jammy-full (buildpack PHP) pour un projet PHP, jammy-base sinon.
+      if [ -f "$(input context .)/composer.json" ]; then
+        image="$DOMESTIK_CNB_PHP_IMAGE"
+      else
+        image="$DOMESTIK_CNB_IMAGE"
+      fi
       # L'image Paketo tourne sous l'utilisateur cnb (uid 1002), le workspace appartient à celui
       # du runner : lifecycle doit pouvoir y écrire (application, image.ref).
       chmod -R a+rwX "$workspace"
@@ -61,15 +66,17 @@ esac
 
 out=".domestik-output-$component"
 rm -f "$out"
-# Variables transmises : toutes les INPUT_*, et les DOMESTIK_* dont le composant a besoin.
+# Variables transmises : toutes les INPUT_*, les DOMESTIK_* dont le composant a besoin, et les BP_*
+# pour un build buildpacks.
 case "$component" in
   lint | test | branch-rules) pass='^INPUT_' ;;
   # Jeton de release seulement (ni registre, ni repo de config) ; DOMESTIK_PLATFORM=github, posé
   # par l'action, remplace les variables GITHUB_* qui ne sont pas transmises.
   changelog | release-tag) pass='^(INPUT_|DOMESTIK_PLATFORM$|DOMESTIK_RELEASE_TOKEN$|DOMESTIK_RELEASE_USER$)' ;;
   build)
-    if [ "$image" = "$DOMESTIK_CNB_IMAGE" ]; then
-      pass='^(INPUT_|DOMESTIK_IMAGE$|DOMESTIK_REGISTRY$|DOMESTIK_REGISTRY_USER$|DOMESTIK_REGISTRY_PASSWORD$)'
+    if [ "$image" = "$DOMESTIK_CNB_IMAGE" ] || [ "$image" = "$DOMESTIK_CNB_PHP_IMAGE" ]; then
+      # BP_* : configuration des buildpacks Paketo (BP_NODE_VERSION…), comme sur GitLab.
+      pass='^(INPUT_|BP_|DOMESTIK_IMAGE$|DOMESTIK_REGISTRY$|DOMESTIK_REGISTRY_USER$|DOMESTIK_REGISTRY_PASSWORD$)'
     else
       pass='^(INPUT_|DOMESTIK_IMAGE$)'
     fi
@@ -78,7 +85,7 @@ case "$component" in
 esac
 # Arguments -e NOM, construits dans "$@" (sh POSIX n'a pas de tableaux).
 set --
-for name in $(env | grep -oE '^(INPUT|DOMESTIK)_[A-Za-z0-9_]*=' | tr -d = | grep -E "$pass" | sort -u); do
+for name in $(env | grep -oE '^(INPUT|DOMESTIK|BP)_[A-Za-z0-9_]*=' | tr -d = | grep -E "$pass" | sort -u); do
   [ "$name" = DOMESTIK_OUTPUT ] || set -- "$@" -e "$name"
 done
 

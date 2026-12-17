@@ -144,6 +144,10 @@ workflow:
     - exists: [Dockerfile]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon).
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image CNB_PHP@@"
     - when: on_success
   script:
     - "@@script build@@"

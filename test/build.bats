@@ -180,3 +180,39 @@ teardown() {
   [ "$status" -eq 1 ]
   contains "$stderr" 'revision'
 }
+
+# Paketo ne lance un script npm que s'il est nommé dans BP_NODE_RUN_SCRIPTS : sans lui, `next
+# build` (gabarit nextjs) ne tourne pas au build buildpacks.
+platform_env_creator() {
+  stub_script creator 'for a; do case "$a" in
+    -platform=*) for f in "${a#-platform=}"/env/*; do [ -f "$f" ] && printf "%s=%s\n" "${f##*/}" "$(cat "$f")" >>"$CALLS"; done;;
+    -report=*) printf "[image]\n  digest = \"sha256:%s\"\n" "$(printf "%064d" 7)" >"${a#-report=}";;
+  esac; done'
+}
+
+@test "build buildpack runs the build script of package.json, unless BP_NODE_RUN_SCRIPTS is set" {
+  platform_env_creator
+  printf '{\n  "name": "web",\n  "scripts": {\n    "dev": "next dev",\n    "build": "next build"\n  }\n}\n' >package.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_NODE_RUN_SCRIPTS=build$"
+  contains "$stderr" "BP_NODE_RUN_SCRIPTS"
+  : >"$CALLS"
+  BP_NODE_RUN_SCRIPTS=compile INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  called "^BP_NODE_RUN_SCRIPTS=compile$"
+  not_called "^BP_NODE_RUN_SCRIPTS=build$"
+}
+
+@test "build buildpack runs no npm script without a build script, nor for a PHP project" {
+  platform_env_creator
+  printf '{"name": "api", "scripts": {"start": "node index.js"}, "dependencies": {"buildx": "1"}}\n' >package.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  not_called "^BP_NODE_RUN_SCRIPTS="
+  printf '{"scripts": {"build": "vite build"}}\n' >package.json
+  echo '{}' >composer.json
+  INPUT_BUILD_ID=42 run_script build
+  [ "$status" -eq 0 ]
+  not_called "^BP_NODE_RUN_SCRIPTS="
+}

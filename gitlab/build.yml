@@ -1,6 +1,6 @@
 # Source du composant build (voir tools/gentemplates) : construction de l'image, sans privilège.
 spec:
-  description: "Construit l'image : kaniko si un Dockerfile existe, sinon buildpacks Paketo. Documentation : docs/components/build.md"
+  description: "Construit l'image : kaniko si un Dockerfile existe, sinon buildpacks Paketo (jammy-full pour PHP, jammy-base sinon). Documentation : docs/components/build.md"
   inputs:
     stage:
       default: build
@@ -36,6 +36,10 @@ spec:
       exists: ["$[[ inputs.dockerfile ]]"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon).
+    - exists: [composer.json, "$[[ inputs.context ]]/composer.json"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image CNB_PHP@@"
     - when: on_success
   script:
     - "@@script build@@"

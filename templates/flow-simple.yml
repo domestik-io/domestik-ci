@@ -1101,7 +1101,7 @@ workflow:
   variables:
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
-    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-full:0.3.726"
+    DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
   rules:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "domestik/release"
       when: never
@@ -1110,6 +1110,10 @@ workflow:
     - exists: [Dockerfile]
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon).
+    - exists: [composer.json]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-full:0.3.726"
     - when: on_success
   script:
     - |
@@ -1447,6 +1451,20 @@ workflow:
         exit 0
       fi
 
+      # has_build_script PACKAGE_JSON : vrai si l'objet scripts de PACKAGE_JSON définit build. jq s'il
+      # est là ; sinon lecture du bloc "scripts": { … } (sans objet imbriqué, comme le veut npm).
+      has_build_script() {
+        if command -v jq >/dev/null 2>&1; then
+          jq -e '.scripts.build | strings' "$1" >/dev/null 2>&1
+          return
+        fi
+        _scripts="$(tr '\n' ' ' <"$1" | sed -n 's/.*"scripts"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p')"
+        case "$_scripts" in
+          *'"build"'*) printf '%s' "$_scripts" | sed 's/"build"[[:space:]]*:/@BUILD@/' | grep '@BUILD@' >/dev/null ;;
+          *) return 1 ;;
+        esac
+      }
+
       build_id="$(input build_id)"
       case "$build_id" in
         *[!A-Za-z0-9_.-]*) die "invalid build_id: $build_id" ;;
@@ -1473,6 +1491,15 @@ workflow:
         ls "$context_abs"/public/*.php >/dev/null 2>&1; then
         printf 'public' >"$work/platform/env/BP_PHP_WEB_DIR"
         log "php: web directory public/ (BP_PHP_WEB_DIR)"
+      fi
+      # Node : Paketo ne lance un script npm que s'il est nommé dans BP_NODE_RUN_SCRIPTS. Un script build
+      # dans package.json (next build, vite build, tsc…) produit ce que l'application sert : il est lancé
+      # par défaut, si BP_NODE_RUN_SCRIPTS n'est pas posé. Pas pour un projet PHP (assets de Laravel :
+      # le groupe PHP de Paketo ne lance pas npm).
+      if [ ! -f "$work/platform/env/BP_NODE_RUN_SCRIPTS" ] && [ -f "$context_abs/package.json" ] &&
+        [ ! -f "$context_abs/composer.json" ] && has_build_script "$context_abs/package.json"; then
+        printf 'build' >"$work/platform/env/BP_NODE_RUN_SCRIPTS"
+        log "node: running the build script of package.json (BP_NODE_RUN_SCRIPTS=build)"
       fi
       # Le répertoire des couches est inscrit dans l'image (CNB_LAYERS_DIR) : le launcher y lit
       # config/metadata.toml au démarrage. Il ne doit donc pas être sous /tmp, que la plateforme monte en
