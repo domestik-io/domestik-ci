@@ -410,3 +410,20 @@ release_branch() {
   [ "$status" -eq 1 ]
   contains "$stderr" "CHANGELOG_md"
 }
+
+# Reprise d'une release à moitié faite (promote réussi, release-tag en échec) : x.y.z existe déjà
+# avec le même digest, rien n'est publié ; dev a pu bouger entre-temps, le contrôle dev ne s'applique
+# qu'à une publication.
+@test "promote parent rerun after a successful promotion while dev moved" {
+  short=$(printf '%s' "$CANDIDATE" | cut -c1-8)
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$short" >/dev/null 2>&1
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+  dev_deployed "$RC_DIGEST"
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 0 ]
+  dev_deployed "sha256:$(printf '%064d' 8)"
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 0 ]
+  contains "$stderr" "already promoted"
+  [ "$output" = "$RC_DIGEST" ]
+}

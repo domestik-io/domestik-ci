@@ -170,10 +170,14 @@ if [ -s "$work/code" ]; then
 fi
 log "code identical to the validated image ($commit), apart from CHANGELOG.md"
 
+# Tag de release déjà présent (pipeline relancé) : vide s'il n'existe pas encore.
+existing="$(crane digest "$dst" 2>/dev/null || true)"
+
 # Mode parent : l'image candidate doit être celle que dev fait tourner (envs/dev/image.yaml du repo
-# de config, même digest) : elle a passé test, scan et deploy-dev. Identifiants par credential
-# helper (ni URL, ni ligne de commande), comme deploy.
-if [ "$candidate_from" = parent ]; then
+# de config, même digest) : elle a passé test, scan et deploy-dev. Seulement avant une publication :
+# si le tag de release existe déjà (reprise après un release-tag en échec), dev a pu bouger depuis
+# et rien n'est publié. Identifiants par credential helper (ni URL, ni ligne de commande).
+if [ "$candidate_from" = parent ] && [ -z "$existing" ]; then
   export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
   # shellcheck disable=SC2016 # développé par le shell du helper, pas ici
   helper='!f() { test "$1" = get || exit 0; printf "username=%s\npassword=%s\n" "$DOMESTIK_CONFIG_USER" "$DOMESTIK_CONFIG_TOKEN"; }; f'
@@ -189,7 +193,7 @@ if [ "$candidate_from" = parent ]; then
 fi
 
 # Tag de release déjà présent (pipeline relancé) : accepté s'il pointe déjà sur la même image.
-if existing="$(crane digest "$dst" 2>/dev/null)"; then
+if [ -n "$existing" ]; then
   [ "$existing" = "$digest" ] || die "tag $release_tag already exists on another image ($existing): release tags are immutable"
   log "already promoted: $dst ($digest)"
 else
