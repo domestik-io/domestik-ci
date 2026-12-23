@@ -56,11 +56,11 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (push, scan) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) ; sur GitHub, secret d'environnement (voir « Portée des secrets (GitHub) ») |
 | `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur du jeton du repo de config ; sur GitLab, variable protégée ; sur GitHub, variable Actions transmise aux jobs de déploiement |
 | `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et **protégée** : seuls les pipelines des branches protégées la reçoivent. Il pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). **`release/*` et `hotfix/*` doivent être des branches protégées** (l'opérateur les protège) : sur une branche non protégée, le jeton est vide et `domestik:changelog` échoue (`variable DOMESTIK_RELEASE_TOKEN is unset or empty`). |
 
-Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
+Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les trois secrets par leur nom (voir « Exemple GitHub » ; jamais tous les secrets du dépôt) et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
 
 ### Portée des secrets (GitLab)
 
@@ -81,6 +81,15 @@ L'opérateur ne pose pas les secrets en portée `*` mais dans des environnements
 `lint` et `test` ne reçoivent aucun de ces secrets.
 
 **Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer, dans un job de son choix, l'environnement `domestik-registry` ou tout environnement de déploiement qui porte les identifiants du registre (`dev`, `staging`, `production`, `prod`), et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit quelle que soit la stratégie de build (Dockerfile ou buildpacks). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+
+### Portée des secrets (GitHub)
+
+`DOMESTIK_CONFIG_TOKEN` est un secret d'environnement, posé dans `dev`, `staging` et `production`, chacun limité à ses branches de déploiement : `dev` à `develop` et `main`, `staging` à `release/*` et `hotfix/*`, `production` à `main`. Seuls les jobs qui le lisent déclarent un environnement : `deploy-dev` (`dev`), `deploy-staging` (`staging`), `deploy-prod` et `deploy-prod-manual` (`production`). Une règle de protection que vous posez sur un environnement (relecteurs, délai) s'applique à ces jobs. `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` restent des secrets de dépôt.
+
+**Limites** :
+
+- sur un dépôt privé en offre GitHub Free, les environnements ne sont pas disponibles : `DOMESTIK_CONFIG_TOKEN` reste un secret de dépôt, lisible par tout workflow du dépôt ;
+- toute personne qui a l'accès en écriture peut pousser une branche `release/*` ou `hotfix/*` et atteindre `staging`, donc son jeton.
 
 ## Exemple GitLab
 
@@ -114,7 +123,10 @@ jobs:
     with:
       stack: node
       prod_approval: auto
-    secrets: inherit
+    secrets:
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
 ```
 
 ## Surcharger
@@ -152,7 +164,10 @@ jobs:
     with:
       stack: node
       prod_approval: manual
-    secrets: inherit
+    secrets:
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
 ```
 
 ## Compatibilité

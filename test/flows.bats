@@ -68,13 +68,13 @@ blocks() {
     blocks "$f" >"$BATS_TEST_TMPDIR/blocks"
     while IFS= read -r b; do
       case "$b" in
-        *", push, "*"release :"* | *"release :"*", push, "*)
+        *", push, "*"| release "* | *"| release "*", push, "*)
           printf 'push et promote dans le même run : %s\n' "$b" >&2
           return 1
           ;;
       esac
     done <"$BATS_TEST_TMPDIR/blocks"
-    grep -q 'release : release-version, promote, release-tag' "$f"
+    grep -qE '^release( \[environment dev\])? : release-version, promote, release-tag' "$f"
   done
 }
 
@@ -326,7 +326,8 @@ blocks() {
     blocks "$BATS_FILE_TMPDIR/github-$f.txt" >"$BATS_TEST_TMPDIR/blocks"
     b="$(grep -F "== merge" "$BATS_TEST_TMPDIR/blocks" | grep -F "prod_approval manual")"
     [ -n "$b" ]
-    contains "$b" "release : release-version, promote, release-tag"
+    # Simple : release a un environnement, entre le nom du job et ses étapes.
+    contains "${b/ \[environment dev\]/}" "release : release-version, promote, release-tag"
     excludes "$b" "deploy-prod"
     b="$(grep -F "== dispatch on main, prod_approval manual |" "$BATS_TEST_TMPDIR/blocks")"
     contains "$b" "deploy-prod-manual [environment production] : deploy"
@@ -443,4 +444,43 @@ PY
     [ "$(yq "$j.rules | length" "$f")" -eq $((php + 2)) ]
     [ "$(yq "$j.rules[-1].when" "$f")" = on_success ]
   done
+}
+
+# GitHub ne donne un secret d'environnement qu'au job qui déclare cet environnement :
+# DOMESTIK_CONFIG_TOKEN est posé dans dev, staging et production.
+@test "github jobs that read the config token declare an environment" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    {
+      echo "deploy-dev dev"
+      echo "deploy-prod production"
+      echo "deploy-prod-manual production"
+      if [ "$f" = gitflow ]; then echo "deploy-staging staging"; else echo "release dev"; fi
+    } | sort >"$BATS_TEST_TMPDIR/expected"
+    yq '.jobs | to_entries | .[] | select(.value.environment != null) | .key + " " + .value.environment' "$w" |
+      sort >"$BATS_TEST_TMPDIR/actual"
+    diff -u "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
+    # Le jeton lu au niveau du job comme d'une étape.
+    yq '.jobs | to_entries | .[] | select([.value | .. | select(tag == "!!str") | select(test("secrets\.DOMESTIK_CONFIG_TOKEN"))] | length > 0) | .key' "$w" |
+      sort >"$BATS_TEST_TMPDIR/readers"
+    cut -d' ' -f1 "$BATS_TEST_TMPDIR/expected" | diff -u - "$BATS_TEST_TMPDIR/readers"
+  done
+}
+
+# « secrets: inherit » donnerait au catalogue tous les secrets du dépôt du client : chaque appel
+# d'un workflow réutilisable dans la documentation passe les trois secrets par leur nom.
+@test "client examples pass the secrets by name" {
+  run grep -rn "secrets: inherit" "$ROOT/docs"
+  [ "$status" -eq 1 ]
+  calls=0
+  for f in "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md; do
+    n="$(grep -c 'uses: domestik-io/domestik-ci/\.github/workflows/' "$f" || true)"
+    [ "$n" -gt 0 ] || continue
+    calls=$((calls + n))
+    for s in DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_TOKEN; do
+      # Ligne entière, à l'indentation du bloc secrets: d'un job appelant : une par appel.
+      [ "$(grep -cxF "      $s: \${{ secrets.$s }}" "$f")" = "$n" ] || { echo "$f: $s" >&2; return 1; }
+    done
+  done
+  [ "$calls" -gt 0 ]
 }
