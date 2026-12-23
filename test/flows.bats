@@ -483,4 +483,22 @@ PY
     done
   done
   [ "$calls" -gt 0 ]
+  # Un job documenté qui lit DOMESTIK_CONFIG_TOKEN (secret d'environnement) déclare le sien ; un job
+  # qui appelle un workflow réutilisable n'en a pas, il ne fait que passer le secret.
+  : >"$BATS_TEST_TMPDIR/readers"
+  for f in "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md; do
+    rm -f "$BATS_TEST_TMPDIR"/block-*.yml
+    awk -v d="$BATS_TEST_TMPDIR" '/^```yaml github$/ { out = d "/block-" ++n ".yml"; next }
+      /^```/ { out = "" } out != "" { print > out }' "$f"
+    for b in "$BATS_TEST_TMPDIR"/block-*.yml; do
+      [ -f "$b" ] || continue
+      run yq '.jobs | to_entries | .[] | select(.value.uses == null) | select([.value | .. | select(tag == "!!str") | select(test("secrets\.DOMESTIK_CONFIG_TOKEN"))] | length > 0) | .key + " " + (.value.environment // "-")' "$b"
+      [ "$status" -eq 0 ]
+      [ -z "$output" ] || printf '%s\n' "$output" | sed "s|^|${f#"$ROOT"/} |" >>"$BATS_TEST_TMPDIR/readers"
+    done
+  done
+  [ -s "$BATS_TEST_TMPDIR/readers" ]
+  run grep -- ' -$' "$BATS_TEST_TMPDIR/readers"
+  echo "$output"
+  [ "$status" -eq 1 ]
 }

@@ -76,6 +76,8 @@ on:
 jobs:
   deploy-dev:
     runs-on: ubuntu-24.04
+    # DOMESTIK_CONFIG_TOKEN est un secret d'environnement : le job déclare celui qu'il déploie.
+    environment: dev
     # Une action composite ne peut pas déclarer de concurrence : c'est au job de sérialiser les
     # déploiements d'un environnement, sans annuler celui qui est en cours.
     concurrency:
