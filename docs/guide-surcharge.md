@@ -94,7 +94,7 @@ GitHub : un job à côté du job `domestik`, dans le même fichier. Le check req
 
 **GitHub : un job ajouté qui lit `DOMESTIK_CONFIG_TOKEN` doit déclarer son environnement** (`environment: dev`, `staging` ou `production`) : c'est un secret d'environnement, limité aux branches de déploiement, et la variable est vide sans lui (sauf sur un dépôt privé en offre GitHub Free, où il reste un secret de dépôt). Les secrets du registre sont des secrets de dépôt : un job qui ne lit qu'eux n'a pas besoin d'environnement.
 
-```yaml
+```yaml github
 name: domestik
 on:
   push:
@@ -103,6 +103,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  statuses: write
 jobs:
   domestik:
     uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1

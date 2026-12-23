@@ -467,35 +467,53 @@ PY
   done
 }
 
+# github_examples : extrait les blocs « ```yaml github » du README et de docs/ dans
+# $BATS_TEST_TMPDIR/examples, un fichier par bloc : <page, « / » remplacés par « _ »>.<n>.yml.
+github_examples() {
+  mkdir -p "$BATS_TEST_TMPDIR/examples"
+  local f page
+  for f in "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md; do
+    page="${f#"$ROOT"/}"
+    awk -v d="$BATS_TEST_TMPDIR/examples/${page//\//_}" '/^```yaml github$/ { out = d "." ++n ".yml"; next }
+      /^```/ { out = "" } out != "" { print > out }' "$f"
+  done
+}
+
 # « secrets: inherit » donnerait au catalogue tous les secrets du dépôt du client : chaque appel
 # d'un workflow réutilisable dans la documentation passe les trois secrets par leur nom.
 @test "client examples pass the secrets by name" {
-  run grep -rn "secrets: inherit" "$ROOT/docs"
+  run grep -rn "secrets: inherit" "$ROOT/README.md" "$ROOT/docs"
   [ "$status" -eq 1 ]
+  github_examples
+  for n in DOMESTIK_CONFIG_TOKEN DOMESTIK_REGISTRY_PASSWORD DOMESTIK_REGISTRY_USER; do
+    printf '%s=${{ secrets.%s }}\n' "$n" "$n"
+  done >"$BATS_TEST_TMPDIR/expected"
   calls=0
-  for f in "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md; do
-    n="$(grep -c 'uses: domestik-io/domestik-ci/\.github/workflows/' "$f" || true)"
-    [ "$n" -gt 0 ] || continue
-    calls=$((calls + n))
-    for s in DOMESTIK_REGISTRY_USER DOMESTIK_REGISTRY_PASSWORD DOMESTIK_CONFIG_TOKEN; do
-      # Ligne entière, à l'indentation du bloc secrets: d'un job appelant : une par appel.
-      [ "$(grep -cxF "      $s: \${{ secrets.$s }}" "$f")" = "$n" ] || { echo "$f: $s" >&2; return 1; }
+  for b in "$BATS_TEST_TMPDIR"/examples/*.yml; do
+    run yq '.jobs | to_entries | .[] | select(.value.uses // "" | test("^domestik-io/domestik-ci/\.github/workflows/")) | .key' "$b"
+    [ "$status" -eq 0 ]
+    for j in $output; do
+      calls=$((calls + 1))
+      [ "$(J="$j" yq '.jobs[strenv(J)].secrets | tag' "$b")" = '!!map' ] || { echo "${b##*/}: $j" >&2; return 1; }
+      J="$j" yq '.jobs[strenv(J)].secrets | to_entries | .[] | .key + "=" + .value' "$b" | sort |
+        diff -u "$BATS_TEST_TMPDIR/expected" - || { echo "${b##*/}: $j" >&2; return 1; }
     done
   done
   [ "$calls" -gt 0 ]
-  # Un job documenté qui lit DOMESTIK_CONFIG_TOKEN (secret d'environnement) déclare le sien ; un job
-  # qui appelle un workflow réutilisable n'en a pas, il ne fait que passer le secret.
+  # Aucun appel documenté hors d'un bloc « yaml github », que ce test ne lirait pas.
+  [ "$(cat "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md |
+    grep -c '^ *uses: domestik-io/domestik-ci/\.github/workflows/')" = "$calls" ]
+}
+
+# Un job documenté qui lit DOMESTIK_CONFIG_TOKEN (secret d'environnement) déclare le sien ; un job
+# qui appelle un workflow réutilisable n'en a pas, il ne fait que passer le secret.
+@test "documented github jobs that read the config token declare an environment" {
+  github_examples
   : >"$BATS_TEST_TMPDIR/readers"
-  for f in "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/docs/components/*.md; do
-    rm -f "$BATS_TEST_TMPDIR"/block-*.yml
-    awk -v d="$BATS_TEST_TMPDIR" '/^```yaml github$/ { out = d "/block-" ++n ".yml"; next }
-      /^```/ { out = "" } out != "" { print > out }' "$f"
-    for b in "$BATS_TEST_TMPDIR"/block-*.yml; do
-      [ -f "$b" ] || continue
-      run yq '.jobs | to_entries | .[] | select(.value.uses == null) | select([.value | .. | select(tag == "!!str") | select(test("secrets\.DOMESTIK_CONFIG_TOKEN"))] | length > 0) | .key + " " + (.value.environment // "-")' "$b"
-      [ "$status" -eq 0 ]
-      [ -z "$output" ] || printf '%s\n' "$output" | sed "s|^|${f#"$ROOT"/} |" >>"$BATS_TEST_TMPDIR/readers"
-    done
+  for b in "$BATS_TEST_TMPDIR"/examples/*.yml; do
+    run yq '.jobs | to_entries | .[] | select(.value.uses == null) | select([.value | .. | select(tag == "!!str") | select(test("secrets\.DOMESTIK_CONFIG_TOKEN"))] | length > 0) | .key + " " + (.value.environment // "-")' "$b"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || printf '%s\n' "$output" | sed "s|^|${b##*/} |" >>"$BATS_TEST_TMPDIR/readers"
   done
   [ -s "$BATS_TEST_TMPDIR/readers" ]
   run grep -- ' -$' "$BATS_TEST_TMPDIR/readers"

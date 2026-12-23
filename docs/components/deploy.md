@@ -51,6 +51,8 @@ Ne mettez jamais le jeton dans `DOMESTIK_CONFIG_REPO` : le composant fournit les
 
 **Portée (GitLab)** : `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` sont posées dans les environnements `dev`, `staging`, `production` et `prod` ; `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` dans les mêmes et dans `domestik-registry`. `domestik:deploy` déclare l'environnement nommé d'après l'entrée `env` (sans `action` : c'est un déploiement). Avec un autre nom d'environnement (`qa`…), le job ne reçoit aucune de ces variables : posez les vôtres dans cette portée, ou changez le nom de l'environnement du job. `lint` et `test` ne reçoivent aucun de ces secrets.
 
+**Portée (GitHub)** : `DOMESTIK_CONFIG_TOKEN` est un secret des environnements `dev`, `staging` et `production` ; le job qui appelle `deploy` déclare `environment:`. Avec `env: prod`, c'est `environment: production` (pas `prod`). `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` sont des secrets de dépôt. Sur un dépôt privé en offre GitHub Free, sans environnements, le jeton reste un secret de dépôt.
+
 ## Exemple GitLab
 
 ```yaml gitlab
@@ -76,7 +78,8 @@ on:
 jobs:
   deploy-dev:
     runs-on: ubuntu-24.04
-    # DOMESTIK_CONFIG_TOKEN est un secret d'environnement : le job déclare celui qu'il déploie.
+    # DOMESTIK_CONFIG_TOKEN est un secret des environnements dev, staging et production : le job
+    # déclare celui qu'il déploie (env: prod va avec environment: production, pas prod).
     environment: dev
     # Une action composite ne peut pas déclarer de concurrence : c'est au job de sérialiser les
     # déploiements d'un environnement, sans annuler celui qui est en cours.
