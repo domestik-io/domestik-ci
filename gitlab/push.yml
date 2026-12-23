@@ -14,6 +14,9 @@ spec:
   image:
     name: "@@image CRANE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:build"
       artifacts: true

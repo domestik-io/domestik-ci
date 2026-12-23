@@ -46,6 +46,10 @@ Sur GitLab, ce sont des artifacts du job (1 jour), lus par `domestik:push`.
 
 Posées par Domestik dans les variables CI du projet (GitLab) ou les variables et secrets Actions (GitHub).
 
+**Portée (GitLab)** : l'opérateur pose `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` dans les environnements `domestik-registry`, `dev`, `staging`, `production` et `prod`, pas en portée `*`. `domestik:build` déclare `environment: {name: domestik-registry, action: access}` : il reçoit les variables sans créer de déploiement. `lint` et `test` ne reçoivent aucun de ces secrets.
+
+**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer l'environnement `domestik-registry` dans un job de son choix et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit (les buildpacks poussent l'image depuis ce job). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+
 ## Exemple GitLab
 
 ```yaml gitlab

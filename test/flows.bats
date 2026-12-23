@@ -178,7 +178,7 @@ blocks() {
 
 @test "flows declare the GitLab environment of each deploy job (dev, staging, production)" {
   # Le nom `production` est celui de l'environnement protégé que pose l'opérateur (et celui du
-  # workflow GitHub) ; le composant unitaire deploy n'en déclare pas (docs/components/deploy.md).
+  # workflow GitHub). Le composant unitaire deploy, lui, nomme le sien d'après son entrée `env`.
   for f in gitflow simple; do
     t="$ROOT/templates/flow-$f.yml"
     [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy-dev"].environment.name' "$t")" = dev ]
@@ -197,7 +197,55 @@ blocks() {
     # Sur GitHub, l'approbation manuelle de la prod utilise le même environnement.
     [ "$(yq '.jobs["deploy-prod-manual"].environment' "$ROOT/.github/workflows/$f.yml")" = production ]
   done
-  [ "$(yq 'select(documentIndex == 1) | .["domestik:deploy"].environment' "$ROOT/templates/deploy.yml")" = null ]
+}
+
+# GitLab ne donne une variable CI à portée d'environnement qu'au job qui déclare cet
+# environnement : un job sans lui perd ses identifiants, un job en trop les reçoit (lint, test).
+# `action: access` donne les variables sans créer de déploiement.
+@test "gitlab jobs that read a secret declare its environment" {
+  for f in gitflow simple; do
+    t="$ROOT/templates/flow-$f.yml"
+    promote=domestik-registry
+    # Simple : promote compare l'image candidate à envs/dev/image.yaml du repo de config.
+    [ "$f" = gitflow ] || promote=dev
+    {
+      echo "domestik:build domestik-registry access"
+      echo "domestik:push domestik-registry access"
+      echo "domestik:scan domestik-registry access"
+      echo "domestik:promote $promote access"
+      echo "domestik:changelog domestik-release access"
+      echo "domestik:release-version domestik-release access"
+      echo "domestik:release-tag domestik-release access"
+      echo "domestik:deploy-dev dev -"
+      echo "domestik:deploy-prod production -"
+      [ "$f" != gitflow ] || echo "domestik:deploy-staging staging -"
+    } | sort >"$BATS_TEST_TMPDIR/expected"
+    # Un job hors de cette table qui déclare un environnement fait une ligne en trop.
+    yq 'select(documentIndex == 1) | to_entries | .[] | select(.key != "workflow" and .value.environment != null) | .key + " " + .value.environment.name + " " + (.value.environment.action // "-")' "$t" \
+      | sort >"$BATS_TEST_TMPDIR/actual"
+    diff -u "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
+  done
+}
+
+@test "gitlab unit components declare the environment of their secrets" {
+  # "name action" de l'environnement du job domestik:<composant> ("-" : sans action).
+  env_of() {
+    yq "select(documentIndex == 1) | .[\"domestik:$1\"].environment | .name + \" \" + (.action // \"-\")" "$ROOT/templates/$1.yml"
+  }
+  # « $[ » et « [ » séparés : bats-lint refuse les deux crochets accolés.
+  input='$['
+  for c in build push scan; do
+    [ "$(env_of "$c")" = "domestik-registry access" ]
+  done
+  for c in changelog release-tag; do
+    [ "$(env_of "$c")" = "domestik-release access" ]
+  done
+  [ "$(env_of promote)" = "${input}[ inputs.environment ]] access" ]
+  [ "$(yq 'select(documentIndex == 0) | .spec.inputs.environment.default' "$ROOT/templates/promote.yml")" = domestik-registry ]
+  [ "$(env_of deploy)" = "${input}[ inputs.env ]] -" ]
+  for c in branch-rules lint test; do
+    [ "$(yq "select(documentIndex == 1) | .[] | select(has(\"environment\")) | .environment" "$ROOT/templates/$c.yml")" = "" ]
+  done
 }
 
 @test "flows skip tag pipelines and duplicate branch pipelines" {

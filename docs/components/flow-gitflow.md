@@ -62,6 +62,26 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 
 Sur GitHub, aucun jeton de release : `github.token` pousse `CHANGELOG.md` et crée le tag. Son push ne déclenche aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit du changelog, après avoir vérifié qu'il ne change que `CHANGELOG.md` : la PR `release/x.y.z` → `main` garde son check requis. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages posés par l'opérateur : la règle de branche de `main` exige `domestik / status` **sans l'épingler à l'app GitHub Actions** (statut de commit posé par `github.token`), et les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
 
+### Portée des secrets (GitLab)
+
+L'opérateur ne pose pas les secrets en portée `*` mais dans des environnements, et chaque job qui en lit un déclare le sien. `action: access` donne les variables sans créer de déploiement. Les variables publiques (`DOMESTIK_REGISTRY`, `DOMESTIK_IMAGE`, `DOMESTIK_CONFIG_REPO`) restent en portée `*`.
+
+| Secret | Environnements |
+|---|---|
+| `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD` | `domestik-registry`, `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` | `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_RELEASE_TOKEN` | `domestik-release` |
+
+| Jobs | Environnement déclaré | Secrets reçus |
+|---|---|---|
+| `domestik:build`, `domestik:push`, `domestik:scan`, `domestik:promote` | `domestik-registry` (`access`) | `DOMESTIK_REGISTRY_*` |
+| `domestik:changelog`, `domestik:release-version`, `domestik:release-tag` | `domestik-release` (`access`) | `DOMESTIK_RELEASE_TOKEN` |
+| `domestik:deploy-dev`, `domestik:deploy-staging`, `domestik:deploy-prod` | `dev`, `staging`, `production` (déploiements) | `DOMESTIK_CONFIG_*`, `DOMESTIK_REGISTRY_*` |
+
+`lint` et `test` ne reçoivent aucun de ces secrets.
+
+**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer l'environnement `domestik-registry` dans un job de son choix et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit (les buildpacks poussent l'image depuis ce job). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+
 ## Exemple GitLab
 
 ```yaml gitlab

@@ -22,6 +22,9 @@ spec:
   image:
     name: $DOMESTIK_BUILD_IMAGE
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   variables:
     INPUT_CONTEXT: $[[ inputs.context ]]
     INPUT_DOCKERFILE: $[[ inputs.dockerfile ]]

@@ -74,6 +74,22 @@ e2e:
 
 `domestik / status` (dernier stage) attend aussi votre job : s'il échoue, le pipeline échoue et la MR ne se merge pas.
 
+**Un job ajouté qui lit un secret Domestik doit déclarer son environnement** : les secrets ne sont pas en portée `*`, un job sans `environment:` reçoit une variable vide ou absente. `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` : `domestik-registry` ; `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` : `dev`, `staging`, `production` ou `prod` ; `DOMESTIK_RELEASE_TOKEN` : `domestik-release`. `action: access` donne les variables sans créer de déploiement. `lint` et `test` ne reçoivent aucun de ces secrets.
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/flow-gitflow@1
+
+sbom:
+  stage: test
+  image: alpine:3.22
+  environment:
+    name: domestik-registry
+    action: access
+  script:
+    - test -n "$DOMESTIK_REGISTRY_USER"
+```
+
 GitHub : un job à côté du job `domestik`, dans le même fichier. Le check requis reste `domestik / status` ; pour qu'un job à vous bloque aussi le merge, ajoutez son nom aux checks requis de la branche.
 
 ```yaml
@@ -163,6 +179,6 @@ include:
   needs: ["domestik:promote"]
 ```
 
-Ici la prod n'est pas déployée : ajoutez un second job de déploiement (`extends: "domestik:deploy"`, `variables: {INPUT_ENV: prod, INPUT_TAG: ""}`, `needs: ["domestik:promote"]`, règle sur `main`) quand vous en avez besoin.
+Ici la prod n'est pas déployée : ajoutez un second job de déploiement (`extends: "domestik:deploy"`, `variables: {INPUT_ENV: prod, INPUT_TAG: ""}`, `environment: {name: production}` pour remplacer celui qu'il hérite (`dev`), `needs: ["domestik:promote"]`, règle sur `main`) quand vous en avez besoin.
 
 GitHub : remplacez le job `domestik` par des jobs qui appellent les actions (`domestik-io/domestik-ci/actions/<composant>@v1`) ; chaque page de composant en donne un exemple complet. Gardez un job `status` en `if: always()` qui dépend de tous les autres et échoue si l'un a échoué, et déclarez-le comme check requis (ou nommez le job appelant de façon à garder `domestik / status`).

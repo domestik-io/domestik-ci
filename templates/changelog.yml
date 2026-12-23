@@ -21,6 +21,9 @@ spec:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   variables:
     INPUT_MODE: $[[ inputs.mode ]]
     INPUT_BRANCH: $CI_COMMIT_BRANCH

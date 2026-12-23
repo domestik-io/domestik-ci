@@ -1098,6 +1098,12 @@ workflow:
   image:
     name: $DOMESTIK_BUILD_IMAGE
     entrypoint: [""]
+  # Portée des secrets : GitLab ne donne une variable à portée d'environnement qu'au job qui
+  # déclare cet environnement (action: access, sans créer de déploiement). lint et test n'en
+  # déclarent pas : ils ne reçoivent aucun de ces secrets.
+  environment:
+    name: domestik-registry
+    action: access
   variables:
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
@@ -1555,6 +1561,9 @@ workflow:
   image:
     name: "gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   # Rien n'est publié dans le registre avant que test (et lint, s'il est dans le pipeline) passe.
   needs:
     - job: "domestik:build"
@@ -1882,6 +1891,9 @@ workflow:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:push"
       artifacts: true
@@ -3365,6 +3377,9 @@ workflow:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   # La MR de release ne s'ouvre que si main est testé, scanné et déployé en dev.
   needs:
     - job: "domestik:deploy-dev"
@@ -3974,6 +3989,9 @@ workflow:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   variables:
     INPUT_MODE: simple
     INPUT_SHA: $CI_COMMIT_SHA
@@ -4401,6 +4419,10 @@ workflow:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  # dev, pas domestik-registry : candidate_from: parent lit aussi le repo de config.
+  environment:
+    name: dev
+    action: access
   needs:
     - job: "domestik:release-version"
       artifacts: true
@@ -4886,6 +4908,9 @@ workflow:
   image:
     name: "alpine:3.22"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   needs:
     - job: "domestik:promote"
       artifacts: false
