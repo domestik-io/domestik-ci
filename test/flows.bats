@@ -244,7 +244,9 @@ blocks() {
   [ "$(yq 'select(documentIndex == 0) | .spec.inputs.environment.default' "$ROOT/templates/promote.yml")" = domestik-registry ]
   [ "$(env_of deploy)" = "${input}[ inputs.env ]] -" ]
   for c in branch-rules lint test; do
-    [ "$(yq "select(documentIndex == 1) | .[] | select(has(\"environment\")) | .environment" "$ROOT/templates/$c.yml")" = "" ]
+    run yq "select(documentIndex == 1) | .[] | select(has(\"environment\")) | .environment" "$ROOT/templates/$c.yml"
+    [ "$status" -eq 0 ]
+    [ "$output" = "" ]
   done
 }
 

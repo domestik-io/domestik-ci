@@ -48,7 +48,7 @@ Posées par Domestik dans les variables CI du projet (GitLab) ou les variables e
 
 **Portée (GitLab)** : l'opérateur pose `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` dans les environnements `domestik-registry`, `dev`, `staging`, `production` et `prod`, pas en portée `*`. `domestik:build` déclare `environment: {name: domestik-registry, action: access}` : il reçoit les variables sans créer de déploiement. `lint` et `test` ne reçoivent aucun de ces secrets.
 
-**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer l'environnement `domestik-registry` dans un job de son choix et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit (les buildpacks poussent l'image depuis ce job). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer, dans un job de son choix, l'environnement `domestik-registry` ou tout environnement de déploiement qui porte les identifiants du registre (`dev`, `staging`, `production`, `prod`), et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit quelle que soit la stratégie de build (Dockerfile ou buildpacks). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
 
 ## Exemple GitLab
 

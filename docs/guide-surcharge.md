@@ -179,6 +179,6 @@ include:
   needs: ["domestik:promote"]
 ```
 
-Ici la prod n'est pas déployée : ajoutez un second job de déploiement (`extends: "domestik:deploy"`, `variables: {INPUT_ENV: prod, INPUT_TAG: ""}`, `environment: {name: production}` pour remplacer celui qu'il hérite (`dev`), `needs: ["domestik:promote"]`, règle sur `main`) quand vous en avez besoin.
+Ici la prod n'est pas déployée : ajoutez un second job de déploiement (`extends: "domestik:deploy"`, `variables: {INPUT_ENV: prod, INPUT_TAG: ""}`, `environment: {name: production}` pour remplacer celui qu'il hérite (`dev`), `resource_group: domestik-deploy-prod` (sinon il partage le verrou de `dev`), `needs: ["domestik:promote"]`, règle sur `main`) quand vous en avez besoin.
 
 GitHub : remplacez le job `domestik` par des jobs qui appellent les actions (`domestik-io/domestik-ci/actions/<composant>@v1`) ; chaque page de composant en donne un exemple complet. Gardez un job `status` en `if: always()` qui dépend de tous les autres et échoue si l'un a échoué, et déclarez-le comme check requis (ou nommez le job appelant de façon à garder `domestik / status`).

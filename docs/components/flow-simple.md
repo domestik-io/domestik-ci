@@ -83,7 +83,7 @@ L'opérateur ne pose pas les secrets en portée `*` mais dans des environnements
 
 `lint` et `test` ne reçoivent aucun de ces secrets. `domestik:release-check` n'en lit aucun et ne déclare pas d'environnement.
 
-**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer l'environnement `domestik-registry` dans un job de son choix et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit (les buildpacks poussent l'image depuis ce job). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer, dans un job de son choix, l'environnement `domestik-registry` ou tout environnement de déploiement qui porte les identifiants du registre (`dev`, `staging`, `production`, `prod`), et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit quelle que soit la stratégie de build (Dockerfile ou buildpacks). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
 
 ## Exemple GitLab
 
