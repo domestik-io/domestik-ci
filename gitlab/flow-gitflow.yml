@@ -134,6 +134,12 @@ workflow:
   image:
     name: $DOMESTIK_BUILD_IMAGE
     entrypoint: [""]
+  # Portée des secrets : GitLab ne donne une variable à portée d'environnement qu'au job qui
+  # déclare cet environnement (action: access, sans créer de déploiement). lint et test n'en
+  # déclarent pas : ils ne reçoivent aucun de ces secrets.
+  environment:
+    name: domestik-registry
+    action: access
   variables:
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
@@ -162,6 +168,9 @@ workflow:
   image:
     name: "@@image CRANE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   # Rien n'est publié dans le registre avant que test (et lint, s'il est dans le pipeline) passe.
   needs:
     - job: "domestik:build"
@@ -194,6 +203,9 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:push"
       artifacts: true
@@ -255,6 +267,9 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   # Après tous les jobs qui valident le commit (test, push, scan, deploy-staging) : un rc en échec
   # ne reçoit pas de commit de changelog.
   needs:
@@ -279,6 +294,9 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   variables:
     INPUT_MODE: gitflow
     INPUT_SHA: $CI_COMMIT_SHA
@@ -299,6 +317,9 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:release-version"
       artifacts: true
@@ -320,6 +341,9 @@ workflow:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-release
+    action: access
   needs:
     - job: "domestik:promote"
       artifacts: false

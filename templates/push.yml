@@ -15,6 +15,9 @@ spec:
   image:
     name: "gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:build"
       artifacts: true

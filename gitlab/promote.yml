@@ -5,6 +5,10 @@ spec:
     stage:
       default: deploy
       description: Stage du job domestik:promote.
+    environment:
+      type: string
+      default: domestik-registry
+      description: "Environnement GitLab qui porte les secrets du job ; dev avec candidate_from: parent, qui lit le repo de config."
     candidate_tag:
       default: ""
       description: Tag de l'image validée (dernier rc, ou dernière image dev) ; vide avec candidate_from.
@@ -23,6 +27,9 @@ spec:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: $[[ inputs.environment ]]
+    action: access
   variables:
     INPUT_CANDIDATE_TAG: $[[ inputs.candidate_tag ]]
     INPUT_CANDIDATE_FROM: $[[ inputs.candidate_from ]]

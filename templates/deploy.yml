@@ -22,6 +22,9 @@ spec:
     entrypoint: [""]
   # Un déploiement à la fois par environnement (process_mode oldest_first : voir docs/components/deploy.md) ; deploy réessaie aussi si un autre pipeline commite.
   resource_group: domestik-deploy-$[[ inputs.env ]]
+  # Les secrets de déploiement sont à portée d'environnement. Sans action : c'est un déploiement.
+  environment:
+    name: $[[ inputs.env ]]
   # Attend promote (s'il est dans le pipeline : un code qui diffère de l'image validée bloque le
   # déploiement) et push (digest dotenv) ; ignorés s'ils sont absents. Pas de stage de plus.
   needs:

@@ -20,20 +20,20 @@ status [always]
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
-deploy-dev [needs test,build] : deploy
+deploy-dev [environment dev] [needs test,build] : deploy
 status [always]
 == push release/1.0.0
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
-deploy-staging [needs test,build] : deploy
+deploy-staging [environment staging] [needs test,build] : deploy
 changelog [needs test,build,deploy-staging] : changelog
 status [always]
 == push hotfix/1.0.1
 branch-rules : branch-rules
 test : test
 build [needs lint,test] : build, tag, push, scan
-deploy-staging [needs test,build] : deploy
+deploy-staging [environment staging] [needs test,build] : deploy
 changelog [needs test,build,deploy-staging] : changelog
 status [always]
 == pull request release/1.0.0 -> main
@@ -45,7 +45,7 @@ status [always]
 == merge release/1.0.0 on main
 branch-rules : branch-rules
 release : release-version, promote, release-tag
-deploy-prod [needs release] : deploy
+deploy-prod [environment production] [needs release] : deploy
 status [always]
 == merge release/1.0.0 on main, prod_approval manual
 branch-rules : branch-rules

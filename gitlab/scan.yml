@@ -18,6 +18,9 @@ spec:
   image:
     name: "@@image ALPINE@@"
     entrypoint: [""]
+  environment:
+    name: domestik-registry
+    action: access
   needs:
     - job: "domestik:push"
       artifacts: true

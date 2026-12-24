@@ -42,6 +42,8 @@ La version est aussi écrite sur la sortie standard du script. Rien à publier :
 
 Le jeton ne passe jamais sur une ligne de commande ni dans une URL : `git push` le reçoit d'un credential helper, `curl` d'un fichier de configuration en `0600`, `gh` de la variable `GH_TOKEN`. L'URL de push porte `DOMESTIK_RELEASE_USER` (jamais le mot de passe) : le runner GitLab 19 réécrit par `insteadOf` toute URL de l'instance sans utilisateur vers le jeton du job, qui n'a pas le droit de pousser. Le job a besoin de l'historique et des tags : `GIT_DEPTH: "0"` sur GitLab, `fetch-depth: 0` sur GitHub. Variables GitLab utilisées : `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_COMMIT_BRANCH`.
 
+**Portée (GitLab)** : l'opérateur pose `DOMESTIK_RELEASE_TOKEN` dans le seul environnement `domestik-release`. `domestik:changelog` déclare `environment: {name: domestik-release, action: access}` : il reçoit la variable sans créer de déploiement (le composant le déclare aussi en mode `check`, qui ne lit aucun jeton). `lint` et `test` ne reçoivent aucun de ces secrets.
+
 ## Exemple GitLab
 
 ```yaml gitlab

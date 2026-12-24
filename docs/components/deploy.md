@@ -49,6 +49,10 @@ Sur GitLab, l'opérateur pose `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_CONFIG_USER` 
 
 Ne mettez jamais le jeton dans `DOMESTIK_CONFIG_REPO` : le composant fournit les identifiants à git par un credential helper qui lit `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` au moment de l'appel. Le jeton n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans `.git/config`, ni dans le journal.
 
+**Portée (GitLab)** : `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` sont posées dans les environnements `dev`, `staging`, `production` et `prod` ; `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` dans les mêmes et dans `domestik-registry`. `domestik:deploy` déclare l'environnement nommé d'après l'entrée `env` (sans `action` : c'est un déploiement). Avec un autre nom d'environnement (`qa`…), le job ne reçoit aucune de ces variables : posez les vôtres dans cette portée, ou changez le nom de l'environnement du job. `lint` et `test` ne reçoivent aucun de ces secrets.
+
+**Portée (GitHub)** : `DOMESTIK_CONFIG_TOKEN` est un secret des environnements `dev`, `staging` et `production` ; le job qui appelle `deploy` déclare `environment:`. Avec `env: prod`, c'est `environment: production` (pas `prod`). `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` sont des secrets de dépôt. Sur un dépôt privé en offre GitHub Free, sans environnements, le jeton reste un secret de dépôt.
+
 ## Exemple GitLab
 
 ```yaml gitlab
@@ -74,6 +78,9 @@ on:
 jobs:
   deploy-dev:
     runs-on: ubuntu-24.04
+    # DOMESTIK_CONFIG_TOKEN est un secret des environnements dev, staging et production : le job
+    # déclare celui qu'il déploie (env: prod va avec environment: production, pas prod).
+    environment: dev
     # Une action composite ne peut pas déclarer de concurrence : c'est au job de sérialiser les
     # déploiements d'un environnement, sans annuler celui qui est en cours.
     concurrency:
@@ -122,7 +129,7 @@ include:
     - if: $CI_COMMIT_TAG
 ```
 
-Le composant unitaire ne déclare **pas** d'`environment:` : GitLab ne peut pas déduire `production` de `env: prod`, et un nom vide casserait le pipeline. Pour rattacher le job à un environnement GitLab, par exemple `production` quand l'opérateur y a posé une protection (GitLab Premium), surchargez le job :
+Le composant unitaire déclare l'environnement GitLab nommé d'après son entrée `env` : `env: prod` donne l'environnement `prod`. Pour rattacher le job à `production`, l'environnement que l'opérateur protège (GitLab Premium), surchargez-le :
 
 ```yaml gitlab
 include:

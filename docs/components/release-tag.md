@@ -35,6 +35,8 @@ La version est aussi écrite sur la sortie standard du script.
 
 Le jeton passe par un fichier de configuration de `curl` en `0600` (GitLab) ou par `GH_TOKEN` (GitHub), jamais sur une ligne de commande. Variables GitLab utilisées : `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_COMMIT_SHA`.
 
+**Portée (GitLab)** : l'opérateur pose `DOMESTIK_RELEASE_TOKEN` dans le seul environnement `domestik-release`. `domestik:release-tag` déclare `environment: {name: domestik-release, action: access}` : il reçoit la variable sans créer de déploiement. `lint` et `test` ne reçoivent aucun de ces secrets.
+
 ## Exemple GitLab
 
 ```yaml gitlab

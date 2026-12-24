@@ -15,6 +15,9 @@
 #                             dernier tag v<x.y.z>, environnement production)
 #   toujours                  status
 #
+# Tout job qui lit DOMESTIK_CONFIG_TOKEN déclare son environnement (dev, staging, production) :
+# c'est là que l'opérateur pose ce secret. Les secrets du registre restent des secrets de dépôt.
+#
 # push et promote ne sont jamais dans le même run ; build (et donc push) attend test et lint, les
 # deploy attendent test et build (scan). Les actions du catalogue sont référencées en @v1 (tag
 # flottant de la version majeure, déplacé à chaque release du catalogue).
@@ -146,6 +149,7 @@ jobs:
     needs: [test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: dev
     concurrency:
       group: domestik-deploy-dev
       cancel-in-progress: false
@@ -179,6 +183,7 @@ jobs:
     needs: [test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: staging
     concurrency:
       group: domestik-deploy-staging
       cancel-in-progress: false
@@ -277,6 +282,7 @@ jobs:
     needs: [release]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: production
     concurrency:
       group: domestik-deploy-prod
       cancel-in-progress: false

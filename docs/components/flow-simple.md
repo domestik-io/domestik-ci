@@ -54,15 +54,42 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (push, scan) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
-| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) |
+| `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) ; sur GitHub, secret d'environnement (voir « Portée des secrets (GitHub) ») |
 | `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur du jeton du repo de config ; sur GitLab, variable protégée ; sur GitHub, variable Actions transmise aux jobs de déploiement |
 | `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et **protégée** : seuls les pipelines des branches protégées la reçoivent (`main`, où tournent `changelog` et la release). Il pousse `domestik/release`, ouvre la MR de release et crée le tag ; ses pushs déclenchent le pipeline de la MR. |
 
-Sur GitHub, aucun jeton de release : `github.token` pousse `domestik/release`, ouvre la PR et crée le tag. Ses pushs ne déclenchent aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit de la PR, après avoir vérifié qu'il ne change que `CHANGELOG.md`. Le fichier du client passe les secrets avec `secrets: inherit` et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages du dépôt, posés par l'opérateur :
+Sur GitHub, aucun jeton de release : `github.token` pousse `domestik/release`, ouvre la PR et crée le tag. Ses pushs ne déclenchent aucun run (limite de GitHub) ; le job `changelog` pose donc lui-même le statut de commit `domestik / status` = success sur le commit de la PR, après avoir vérifié qu'il ne change que `CHANGELOG.md`. Le fichier du client passe les trois secrets par leur nom (voir « Exemple GitHub » ; jamais tous les secrets du dépôt) et accorde `contents: write`, `pull-requests: write` et `statuses: write`. Réglages du dépôt, posés par l'opérateur :
 
 - **Settings → Actions → General → « Allow GitHub Actions to create and approve pull requests »** : sans lui, `changelog` ne peut pas ouvrir la PR de release ;
 - la règle de branche de `main` exige le check `domestik / status` **sans l'épingler à l'app GitHub Actions** (source « any source ») : le statut de la PR de release est un statut de commit posé par `github.token`, pas un check run ;
 - les tags `v*` sont protégés sur GitLab (création réservée aux Maintainers : le jeton de release l'est) ; sur GitHub, par un ruleset de tags quand l'offre du compte le permet, sinon ils ne sont pas protégés (écart signalé dans le statut du Project, comme les autres replis de GitHub Free) : un collaborateur avec le droit d'écriture peut alors créer, déplacer ou supprimer un tag `v*`.
+
+### Portée des secrets (GitLab)
+
+L'opérateur ne pose pas les secrets en portée `*` mais dans des environnements, et chaque job qui en lit un déclare le sien. `action: access` donne les variables sans créer de déploiement. Les variables publiques (`DOMESTIK_REGISTRY`, `DOMESTIK_IMAGE`, `DOMESTIK_CONFIG_REPO`) restent en portée `*`.
+
+| Secret | Environnements |
+|---|---|
+| `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD` | `domestik-registry`, `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` | `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_RELEASE_TOKEN` | `domestik-release` |
+
+| Jobs | Environnement déclaré | Secrets reçus |
+|---|---|---|
+| `domestik:build`, `domestik:push`, `domestik:scan` | `domestik-registry` (`access`) | `DOMESTIK_REGISTRY_*` |
+| `domestik:promote` | `dev` (`access`) : il lit aussi le repo de config | `DOMESTIK_REGISTRY_*`, `DOMESTIK_CONFIG_*` |
+| `domestik:changelog`, `domestik:release-version`, `domestik:release-tag` | `domestik-release` (`access`) | `DOMESTIK_RELEASE_TOKEN` |
+| `domestik:deploy-dev`, `domestik:deploy-prod` | `dev`, `production` (déploiements) | `DOMESTIK_CONFIG_*`, `DOMESTIK_REGISTRY_*` |
+
+`lint` et `test` ne reçoivent aucun de ces secrets. `domestik:release-check` n'en lit aucun et ne déclare pas d'environnement.
+
+**Limite** : une MR qui modifie `.gitlab-ci.yml` peut déclarer, dans un job de son choix, l'environnement `domestik-registry` ou tout environnement de déploiement qui porte les identifiants du registre (`dev`, `staging`, `production`, `prod`), et lire les identifiants Harbor du projet ; et `domestik:build`, qui construit le code de la branche, les reçoit quelle que soit la stratégie de build (Dockerfile ou buildpacks). La portée les retire des jobs de lint et de test, elle ne les protège pas contre qui peut modifier le code ou la CI.
+
+### Portée des secrets (GitHub)
+
+`DOMESTIK_CONFIG_TOKEN` est un secret d'environnement, posé dans `dev` et `production`, limités à la branche de déploiement, `main`. Seuls les jobs qui le lisent déclarent un environnement : `deploy-dev` et `release` (`dev` : `promote` lit le repo de config), `deploy-prod` et `deploy-prod-manual` (`production`). Une règle de protection que vous posez sur un environnement (relecteurs, délai) s'applique à ces jobs. `DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD` restent des secrets de dépôt.
+
+**Limite** : sur un dépôt privé en offre GitHub Free, les environnements ne sont pas disponibles : `DOMESTIK_CONFIG_TOKEN` reste un secret de dépôt, lisible par tout workflow du dépôt.
 
 ## Exemple GitLab
 
@@ -96,7 +123,10 @@ jobs:
     with:
       stack: node
       prod_approval: auto
-    secrets: inherit
+    secrets:
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
 ```
 
 ## Surcharger
@@ -134,7 +164,10 @@ jobs:
     with:
       stack: node
       prod_approval: manual
-    secrets: inherit
+    secrets:
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
 ```
 
 ## Compatibilité
