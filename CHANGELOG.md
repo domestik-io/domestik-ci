@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/domestik-io/domestik-ci/compare/v1.2.0...v1.3.0) (2026-12-24)
+
+
+### Features
+
+* declare the environment of every job that reads a secret (DOM-73) ([#30](https://github.com/domestik-io/domestik-ci/issues/30)) ([8228a81](https://github.com/domestik-io/domestik-ci/commit/8228a811381f2d705e0fcc3cf1724784ff530be4))
+
 ## [1.2.0](https://github.com/domestik-io/domestik-ci/compare/v1.1.4...v1.2.0) (2026-12-17)
 
 
