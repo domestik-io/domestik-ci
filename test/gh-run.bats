@@ -120,6 +120,16 @@ image_of() {
   excludes "$(cat "$CALLS")" t0k3n
 }
 
+@test "gh-run passes DOMESTIK_COMPONENT to the container for deploy and promote" {
+  export DOMESTIK_COMPONENT=web
+  for c in deploy promote; do
+    : >"$CALLS"
+    run --separate-stderr $SH "$SCRIPTS/gh-run.sh" "$c"
+    [ "$status" -eq 0 ]
+    called " -e DOMESTIK_COMPONENT "
+  done
+}
+
 @test "gh-run copies the digest output of promote to GITHUB_OUTPUT" {
   run --separate-stderr $SH "$SCRIPTS/gh-run.sh" promote
   [ "$status" -eq 0 ]

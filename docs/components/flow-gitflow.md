@@ -56,6 +56,7 @@ Posés par l'opérateur Domestik (variables CI du projet GitLab, variables et se
 | `DOMESTIK_REGISTRY_USER` | oui | robot Harbor du projet (push, scan) |
 | `DOMESTIK_REGISTRY_PASSWORD` | oui | mot de passe du robot |
 | `DOMESTIK_CONFIG_REPO` | non | URL HTTPS du repo de config, sans identifiants |
+| `DOMESTIK_COMPONENT` | non | composant du dépôt, posé par l'opérateur : la CI écrit sous `components/<c>/` du repo de config ; vide pour un projet sans composants |
 | `DOMESTIK_CONFIG_TOKEN` | oui | jeton d'écriture sur le repo de config ; sur GitLab, variable masquée et **protégée** (branches protégées seulement : celles des déploiements) ; sur GitHub, secret d'environnement (voir « Portée des secrets (GitHub) ») |
 | `DOMESTIK_CONFIG_USER` | non | nom d'utilisateur du jeton du repo de config ; sur GitLab, variable protégée ; sur GitHub, variable Actions transmise aux jobs de déploiement |
 | `DOMESTIK_RELEASE_TOKEN` | oui | GitLab seulement : project access token (rôle Maintainer, scopes `api` et `write_repository`), variable masquée et **protégée** : seuls les pipelines des branches protégées la reçoivent. Il pousse `CHANGELOG.md` sur la branche de release, lit la MR fusionnée et crée le tag ; son push déclenche le pipeline (nouveau rc). **`release/*` et `hotfix/*` doivent être des branches protégées** (l'opérateur les protège) : sur une branche non protégée, le jeton est vide et `domestik:changelog` échoue (`variable DOMESTIK_RELEASE_TOKEN is unset or empty`). |

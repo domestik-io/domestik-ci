@@ -1,5 +1,5 @@
 name: domestik deploy
-description: "Déploie une image : commit de envs/<env>/image.yaml dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
+description: "Déploie une image : commit de envs/<env>/image.yaml (components/<c>/envs/<env>/image.yaml avec un composant) dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
 inputs:
   env:
     description: Environnement (dossier envs/<env>/ du repo de config).
