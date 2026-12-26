@@ -273,6 +273,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -628,6 +661,39 @@ workflow:
           echo github
         else
           die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
         fi
       }
 
@@ -995,6 +1061,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -1335,6 +1434,39 @@ workflow:
           echo github
         else
           die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
         fi
       }
 
@@ -1792,6 +1924,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -2113,6 +2278,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -2277,11 +2475,12 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "develop"
   script:
     - |
-      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config.
-      # ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
+      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config
+      # (components/<c>/envs/<env>/image.yaml avec un composant). ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
       #
       # Entrées :
       #   env     environnement (dev, staging, prod…), obligatoire
+      #   component  composant du projet ; défaut DOMESTIK_COMPONENT, vide pour un projet sans composants
       #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
@@ -2292,13 +2491,15 @@ workflow:
       # Comportement :
       #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
       #     pas d'entrée tag : rien à déployer, code 0 ;
-      #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
+      #   - avec un composant : components/<c>/ absent du repo de config, erreur ; sans composant : repo
+      #     de config qui a components/, erreur ;
+      #   - envs/<env>/ (ou components/<c>/envs/<env>/) absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
       #     plus récente que la nôtre (la nôtre en est un ancêtre strict) : rien n'est écrit, code 0 ;
       #     contrôle refait à chaque essai ; révision indéterminable : avertissement et déploiement ;
       #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
-      #     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
+      #     jour, on réécrit image.yaml et on réessaie, 10 fois au plus.
       # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
       # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
       # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
@@ -2513,6 +2714,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -2583,6 +2817,9 @@ workflow:
       case "$env_name" in
         *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
       esac
+      component="$(input component "${DOMESTIK_COMPONENT:-}")"
+      [ -z "$component" ] || valid_component "$component"
+      dir="$(env_dir "$component" "$env_name")"
       case "$version_from" in
         '')
           tag="$(input tag "${DOMESTIK_TAG:-}")"
@@ -2606,7 +2843,7 @@ workflow:
       work="$(mktemp -d)"
       trap 'rm -rf "$work"' EXIT
       repo="$work/config"
-      file="envs/$env_name/image.yaml"
+      file="$dir/image.yaml"
       export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
       # Identifiants fournis par un credential helper qui lit les variables au moment de l'appel : le
       # token n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans .git/config.
@@ -2729,8 +2966,9 @@ workflow:
           g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "cannot fetch the config repo: $(head -c 500 "$work/err")"
           g reset --quiet --hard "origin/$branch"
         fi
-        if [ ! -d "$repo/envs/$env_name" ]; then
-          log "no $env_name environment in the config repo (envs/$env_name/ missing): nothing to deploy"
+        check_component_dir "$repo" "$component"
+        if [ ! -d "$repo/$dir" ]; then
+          log "no $env_name environment in the config repo ($dir/ missing): nothing to deploy"
           exit 0
         fi
         if deployed_is_newer; then exit 0; fi
@@ -2754,8 +2992,8 @@ workflow:
           *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
           *) die "push to the config repo refused: $(head -c 500 "$work/err")" ;;
         esac
-        [ "$attempt" -lt 5 ] || die "push to the config repo refused 5 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
-        log "push refused, another pipeline committed in the meantime (attempt $attempt/5): retrying"
+        [ "$attempt" -lt 10 ] || die "push to the config repo refused 10 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
+        log "push refused, another pipeline committed in the meantime (attempt $attempt/10): retrying"
         sleep "$((delay * attempt))"
         attempt=$((attempt + 1))
       done
@@ -2783,11 +3021,12 @@ workflow:
     - if: $CI_COMMIT_BRANCH =~ /^(release|hotfix)\//
   script:
     - |
-      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config.
-      # ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
+      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config
+      # (components/<c>/envs/<env>/image.yaml avec un composant). ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
       #
       # Entrées :
       #   env     environnement (dev, staging, prod…), obligatoire
+      #   component  composant du projet ; défaut DOMESTIK_COMPONENT, vide pour un projet sans composants
       #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
@@ -2798,13 +3037,15 @@ workflow:
       # Comportement :
       #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
       #     pas d'entrée tag : rien à déployer, code 0 ;
-      #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
+      #   - avec un composant : components/<c>/ absent du repo de config, erreur ; sans composant : repo
+      #     de config qui a components/, erreur ;
+      #   - envs/<env>/ (ou components/<c>/envs/<env>/) absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
       #     plus récente que la nôtre (la nôtre en est un ancêtre strict) : rien n'est écrit, code 0 ;
       #     contrôle refait à chaque essai ; révision indéterminable : avertissement et déploiement ;
       #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
-      #     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
+      #     jour, on réécrit image.yaml et on réessaie, 10 fois au plus.
       # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
       # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
       # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
@@ -3019,6 +3260,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -3089,6 +3363,9 @@ workflow:
       case "$env_name" in
         *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
       esac
+      component="$(input component "${DOMESTIK_COMPONENT:-}")"
+      [ -z "$component" ] || valid_component "$component"
+      dir="$(env_dir "$component" "$env_name")"
       case "$version_from" in
         '')
           tag="$(input tag "${DOMESTIK_TAG:-}")"
@@ -3112,7 +3389,7 @@ workflow:
       work="$(mktemp -d)"
       trap 'rm -rf "$work"' EXIT
       repo="$work/config"
-      file="envs/$env_name/image.yaml"
+      file="$dir/image.yaml"
       export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
       # Identifiants fournis par un credential helper qui lit les variables au moment de l'appel : le
       # token n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans .git/config.
@@ -3235,8 +3512,9 @@ workflow:
           g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "cannot fetch the config repo: $(head -c 500 "$work/err")"
           g reset --quiet --hard "origin/$branch"
         fi
-        if [ ! -d "$repo/envs/$env_name" ]; then
-          log "no $env_name environment in the config repo (envs/$env_name/ missing): nothing to deploy"
+        check_component_dir "$repo" "$component"
+        if [ ! -d "$repo/$dir" ]; then
+          log "no $env_name environment in the config repo ($dir/ missing): nothing to deploy"
           exit 0
         fi
         if deployed_is_newer; then exit 0; fi
@@ -3260,8 +3538,8 @@ workflow:
           *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
           *) die "push to the config repo refused: $(head -c 500 "$work/err")" ;;
         esac
-        [ "$attempt" -lt 5 ] || die "push to the config repo refused 5 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
-        log "push refused, another pipeline committed in the meantime (attempt $attempt/5): retrying"
+        [ "$attempt" -lt 10 ] || die "push to the config repo refused 10 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
+        log "push refused, another pipeline committed in the meantime (attempt $attempt/10): retrying"
         sleep "$((delay * attempt))"
         attempt=$((attempt + 1))
       done
@@ -3526,6 +3804,39 @@ workflow:
           echo github
         else
           die "unknown CI platform: neither GITLAB_CI nor GITHUB_ACTIONS is set (set DOMESTIK_PLATFORM)"
+        fi
+      }
+
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
         fi
       }
 
@@ -4130,6 +4441,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -4352,6 +4696,9 @@ workflow:
       #                               L'image doit aussi être celle que dev fait tourner : même digest que
       #                               envs/dev/image.yaml du repo de config (squash, rebase : la tête de
       #                               main a pu échouer au scan ou ne pas être encore déployée)
+      #   component         composant du projet, pour candidate_from parent : lit
+      #                     components/<c>/envs/dev/image.yaml ; défaut DOMESTIK_COMPONENT, vide pour un
+      #                     projet sans composants
       #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
       #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
       #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
@@ -4575,6 +4922,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -4653,6 +5033,9 @@ workflow:
       if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
       if [ "$candidate_from" = parent ]; then
         need_env DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+        component="$(input component "${DOMESTIK_COMPONENT:-}")"
+        [ -z "$component" ] || valid_component "$component"
+        dev_file="$(env_dir "$component" dev)/image.yaml"
         ensure_pkgs crane git yq
       else
         ensure_pkgs crane git
@@ -4764,7 +5147,7 @@ workflow:
       # Tag de release déjà présent (pipeline relancé) : vide s'il n'existe pas encore.
       existing="$(crane digest "$dst" 2>/dev/null || true)"
 
-      # Mode parent : l'image candidate doit être celle que dev fait tourner (envs/dev/image.yaml du repo
+      # Mode parent : l'image candidate doit être celle que dev fait tourner ($dev_file du repo
       # de config, même digest) : elle a passé test, scan et deploy-dev. Seulement avant une publication :
       # si le tag de release existe déjà (reprise après un release-tag en échec), dev a pu bouger depuis
       # et rien n'est publié. Identifiants par credential helper (ni URL, ni ligne de commande).
@@ -4774,11 +5157,12 @@ workflow:
         git -c credential.helper= -c "credential.helper=$helper" \
           clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$work/config" 2>"$work/err" </dev/null \
           || die "cannot clone the config repo to check the image deployed in dev: $(head -c 500 "$work/err")"
+        check_component_dir "$work/config" "$component"
         dev_digest=
-        if [ -f "$work/config/envs/dev/image.yaml" ]; then
-          dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/envs/dev/image.yaml" 2>/dev/null || true)"
+        if [ -f "$work/config/$dev_file" ]; then
+          dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/$dev_file" 2>/dev/null || true)"
         fi
-        [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev (envs/dev/image.yaml of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
+        [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev ($dev_file of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
         log "candidate is the image deployed in dev ($digest)"
       fi
 
@@ -5047,6 +5431,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -5254,11 +5671,12 @@ workflow:
     - when: on_success
   script:
     - |
-      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config.
-      # ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
+      # Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config
+      # (components/<c>/envs/<env>/image.yaml avec un composant). ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
       #
       # Entrées :
       #   env     environnement (dev, staging, prod…), obligatoire
+      #   component  composant du projet ; défaut DOMESTIK_COMPONENT, vide pour un projet sans composants
       #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
       #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
       #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
@@ -5269,13 +5687,15 @@ workflow:
       # Comportement :
       #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
       #     pas d'entrée tag : rien à déployer, code 0 ;
-      #   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
+      #   - avec un composant : components/<c>/ absent du repo de config, erreur ; sans composant : repo
+      #     de config qui a components/, erreur ;
+      #   - envs/<env>/ (ou components/<c>/envs/<env>/) absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
       #   - image.yaml déjà à jour : aucun commit, code 0 ;
       #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
       #     plus récente que la nôtre (la nôtre en est un ancêtre strict) : rien n'est écrit, code 0 ;
       #     contrôle refait à chaque essai ; révision indéterminable : avertissement et déploiement ;
       #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
-      #     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
+      #     jour, on réécrit image.yaml et on réessaie, 10 fois au plus.
       # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
       # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
       # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
@@ -5490,6 +5910,39 @@ workflow:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -5560,6 +6013,9 @@ workflow:
       case "$env_name" in
         *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
       esac
+      component="$(input component "${DOMESTIK_COMPONENT:-}")"
+      [ -z "$component" ] || valid_component "$component"
+      dir="$(env_dir "$component" "$env_name")"
       case "$version_from" in
         '')
           tag="$(input tag "${DOMESTIK_TAG:-}")"
@@ -5583,7 +6039,7 @@ workflow:
       work="$(mktemp -d)"
       trap 'rm -rf "$work"' EXIT
       repo="$work/config"
-      file="envs/$env_name/image.yaml"
+      file="$dir/image.yaml"
       export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
       # Identifiants fournis par un credential helper qui lit les variables au moment de l'appel : le
       # token n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans .git/config.
@@ -5706,8 +6162,9 @@ workflow:
           g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "cannot fetch the config repo: $(head -c 500 "$work/err")"
           g reset --quiet --hard "origin/$branch"
         fi
-        if [ ! -d "$repo/envs/$env_name" ]; then
-          log "no $env_name environment in the config repo (envs/$env_name/ missing): nothing to deploy"
+        check_component_dir "$repo" "$component"
+        if [ ! -d "$repo/$dir" ]; then
+          log "no $env_name environment in the config repo ($dir/ missing): nothing to deploy"
           exit 0
         fi
         if deployed_is_newer; then exit 0; fi
@@ -5731,8 +6188,8 @@ workflow:
           *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
           *) die "push to the config repo refused: $(head -c 500 "$work/err")" ;;
         esac
-        [ "$attempt" -lt 5 ] || die "push to the config repo refused 5 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
-        log "push refused, another pipeline committed in the meantime (attempt $attempt/5): retrying"
+        [ "$attempt" -lt 10 ] || die "push to the config repo refused 10 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
+        log "push refused, another pipeline committed in the meantime (attempt $attempt/10): retrying"
         sleep "$((delay * attempt))"
         attempt=$((attempt + 1))
       done

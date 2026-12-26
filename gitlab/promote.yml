@@ -15,6 +15,9 @@ spec:
     candidate_from:
       default: ""
       description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
+    component:
+      default: ""
+      description: Composant du projet, lu avec candidate_from parent ; vide pour DOMESTIK_COMPONENT.
     release_tag:
       default: ""
       description: Tag de release, par exemple 1.4.0 ; vide pour DOMESTIK_VERSION, publié par domestik:release-tag.
@@ -33,6 +36,7 @@ spec:
   variables:
     INPUT_CANDIDATE_TAG: $[[ inputs.candidate_tag ]]
     INPUT_CANDIDATE_FROM: $[[ inputs.candidate_from ]]
+    INPUT_COMPONENT: $[[ inputs.component ]]
     INPUT_RELEASE_TAG: $[[ inputs.release_tag ]]
     INPUT_CANDIDATE_COMMIT: $[[ inputs.candidate_commit ]]
     # Historique complet : le commit de l'image validée doit être dans le clone pour le git diff.

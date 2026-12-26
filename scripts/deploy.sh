@@ -1,10 +1,11 @@
 #!/bin/sh
 # shellcheck shell=sh
-# Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config.
-# ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
+# Composant deploy : déploie une image en commitant envs/<env>/image.yaml dans le repo de config
+# (components/<c>/envs/<env>/image.yaml avec un composant). ArgoCD fait le reste. Ne touche aucun autre fichier du repo de config.
 #
 # Entrées :
 #   env     environnement (dev, staging, prod…), obligatoire
+#   component  composant du projet ; défaut DOMESTIK_COMPONENT, vide pour un projet sans composants
 #   tag     tag de l'image (ex. dev-1234abcd, 1.4.0) ; défaut DOMESTIK_TAG (sortie GitLab de push
 #           et promote, publiée avec DOMESTIK_DIGEST), obligatoire
 #   digest  digest de l'image (sha256:…) ; défaut DOMESTIK_DIGEST (sortie GitLab de push/promote)
@@ -15,13 +16,15 @@
 # Comportement :
 #   - DOMESTIK_RELEASE=false (sortie de release-tag : merge sur main qui n'est pas une release) et
 #     pas d'entrée tag : rien à déployer, code 0 ;
-#   - envs/<env>/ absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
+#   - avec un composant : components/<c>/ absent du repo de config, erreur ; sans composant : repo
+#     de config qui a components/, erreur ;
+#   - envs/<env>/ (ou components/<c>/envs/<env>/) absent du repo de config (pas d'env staging, par exemple) : aucun commit, code 0 ;
 #   - image.yaml déjà à jour : aucun commit, code 0 ;
 #   - la révision déployée (label org.opencontainers.image.revision de l'image de image.yaml) est
 #     plus récente que la nôtre (la nôtre en est un ancêtre strict) : rien n'est écrit, code 0 ;
 #     contrôle refait à chaque essai ; révision indéterminable : avertissement et déploiement ;
 #   - push refusé parce qu'un autre pipeline a commité entre-temps : on repart de la branche à
-#     jour, on réécrit image.yaml et on réessaie, 5 fois au plus.
+#     jour, on réécrit image.yaml et on réessaie, 10 fois au plus.
 # Variables : DOMESTIK_IMAGE, DOMESTIK_CONFIG_REPO (URL git du repo de config, sans identifiants),
 # DOMESTIK_CONFIG_TOKEN ; DOMESTIK_CONFIG_USER (défaut x-access-token : GitHub l'exige, GitLab
 # accepte tout nom non vide), DOMESTIK_DEPLOY_RETRY_DELAY (secondes, défaut 2).
@@ -46,6 +49,9 @@ esac
 case "$env_name" in
   *[!a-z0-9-]*) die "invalid env: $env_name (lowercase letters, digits and hyphens)" ;;
 esac
+component="$(input component "${DOMESTIK_COMPONENT:-}")"
+[ -z "$component" ] || valid_component "$component"
+dir="$(env_dir "$component" "$env_name")"
 case "$version_from" in
   '')
     tag="$(input tag "${DOMESTIK_TAG:-}")"
@@ -69,7 +75,7 @@ ensure_pkgs git yq crane
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 repo="$work/config"
-file="envs/$env_name/image.yaml"
+file="$dir/image.yaml"
 export DOMESTIK_CONFIG_USER="${DOMESTIK_CONFIG_USER:-x-access-token}" GIT_TERMINAL_PROMPT=0
 # Identifiants fournis par un credential helper qui lit les variables au moment de l'appel : le
 # token n'apparaît ni dans l'URL, ni dans la ligne de commande, ni dans .git/config.
@@ -193,8 +199,9 @@ while :; do
     g fetch --quiet --depth=1 origin "$branch" 2>"$work/err" || die "cannot fetch the config repo: $(head -c 500 "$work/err")"
     g reset --quiet --hard "origin/$branch"
   fi
-  if [ ! -d "$repo/envs/$env_name" ]; then
-    log "no $env_name environment in the config repo (envs/$env_name/ missing): nothing to deploy"
+  check_component_dir "$repo" "$component"
+  if [ ! -d "$repo/$dir" ]; then
+    log "no $env_name environment in the config repo ($dir/ missing): nothing to deploy"
     exit 0
   fi
   if deployed_is_newer; then exit 0; fi
@@ -218,8 +225,8 @@ while :; do
     *non-fast-forward* | *"fetch first"* | *"[rejected]"*) ;;
     *) die "push to the config repo refused: $(head -c 500 "$work/err")" ;;
   esac
-  [ "$attempt" -lt 5 ] || die "push to the config repo refused 5 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
-  log "push refused, another pipeline committed in the meantime (attempt $attempt/5): retrying"
+  [ "$attempt" -lt 10 ] || die "push to the config repo refused 10 times (concurrent commits): giving up ($(head -c 500 "$work/err"))"
+  log "push refused, another pipeline committed in the meantime (attempt $attempt/10): retrying"
   sleep "$((delay * attempt))"
   attempt=$((attempt + 1))
 done

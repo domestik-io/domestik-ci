@@ -21,6 +21,9 @@
 #                               L'image doit aussi être celle que dev fait tourner : même digest que
 #                               envs/dev/image.yaml du repo de config (squash, rebase : la tête de
 #                               main a pu échouer au scan ou ne pas être encore déployée)
+#   component         composant du projet, pour candidate_from parent : lit
+#                     components/<c>/envs/dev/image.yaml ; défaut DOMESTIK_COMPONENT, vide pour un
+#                     projet sans composants
 #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
 #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
 #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
@@ -62,6 +65,9 @@ esac
 if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
 if [ "$candidate_from" = parent ]; then
   need_env DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+  component="$(input component "${DOMESTIK_COMPONENT:-}")"
+  [ -z "$component" ] || valid_component "$component"
+  dev_file="$(env_dir "$component" dev)/image.yaml"
   ensure_pkgs crane git yq
 else
   ensure_pkgs crane git
@@ -173,7 +179,7 @@ log "code identical to the validated image ($commit), apart from CHANGELOG.md"
 # Tag de release déjà présent (pipeline relancé) : vide s'il n'existe pas encore.
 existing="$(crane digest "$dst" 2>/dev/null || true)"
 
-# Mode parent : l'image candidate doit être celle que dev fait tourner (envs/dev/image.yaml du repo
+# Mode parent : l'image candidate doit être celle que dev fait tourner ($dev_file du repo
 # de config, même digest) : elle a passé test, scan et deploy-dev. Seulement avant une publication :
 # si le tag de release existe déjà (reprise après un release-tag en échec), dev a pu bouger depuis
 # et rien n'est publié. Identifiants par credential helper (ni URL, ni ligne de commande).
@@ -184,11 +190,12 @@ if [ "$candidate_from" = parent ] && [ -z "$existing" ]; then
   git -c credential.helper= -c "credential.helper=$helper" \
     clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$work/config" 2>"$work/err" </dev/null \
     || die "cannot clone the config repo to check the image deployed in dev: $(head -c 500 "$work/err")"
+  check_component_dir "$work/config" "$component"
   dev_digest=
-  if [ -f "$work/config/envs/dev/image.yaml" ]; then
-    dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/envs/dev/image.yaml" 2>/dev/null || true)"
+  if [ -f "$work/config/$dev_file" ]; then
+    dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/$dev_file" 2>/dev/null || true)"
   fi
-  [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev (envs/dev/image.yaml of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
+  [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev ($dev_file of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
   log "candidate is the image deployed in dev ($digest)"
 fi
 

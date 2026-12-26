@@ -4,6 +4,9 @@ inputs:
   env:
     description: Environnement (dossier envs/<env>/ du repo de config).
     required: true
+  component:
+    description: Composant du projet (dossier components/<c>/ du repo de config) ; vide pour DOMESTIK_COMPONENT.
+    default: ""
   tag:
     description: Tag de l'image déployée ; vide avec version_from.
     default: ""
@@ -19,6 +22,7 @@ runs:
     - shell: sh
       env:
         INPUT_ENV: ${{ inputs.env }}
+        INPUT_COMPONENT: ${{ inputs.component }}
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_DIGEST: ${{ inputs.digest }}
         INPUT_VERSION_FROM: ${{ inputs.version_from }}

@@ -16,6 +16,9 @@ spec:
     candidate_from:
       default: ""
       description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
+    component:
+      default: ""
+      description: Composant du projet, lu avec candidate_from parent ; vide pour DOMESTIK_COMPONENT.
     release_tag:
       default: ""
       description: Tag de release, par exemple 1.4.0 ; vide pour DOMESTIK_VERSION, publié par domestik:release-tag.
@@ -34,6 +37,7 @@ spec:
   variables:
     INPUT_CANDIDATE_TAG: $[[ inputs.candidate_tag ]]
     INPUT_CANDIDATE_FROM: $[[ inputs.candidate_from ]]
+    INPUT_COMPONENT: $[[ inputs.component ]]
     INPUT_RELEASE_TAG: $[[ inputs.release_tag ]]
     INPUT_CANDIDATE_COMMIT: $[[ inputs.candidate_commit ]]
     # Historique complet : le commit de l'image validée doit être dans le clone pour le git diff.
@@ -63,6 +67,9 @@ spec:
       #                               L'image doit aussi être celle que dev fait tourner : même digest que
       #                               envs/dev/image.yaml du repo de config (squash, rebase : la tête de
       #                               main a pu échouer au scan ou ne pas être encore déployée)
+      #   component         composant du projet, pour candidate_from parent : lit
+      #                     components/<c>/envs/dev/image.yaml ; défaut DOMESTIK_COMPONENT, vide pour un
+      #                     projet sans composants
       #   release_tag       tag de release (ex. 1.4.0) ; défaut DOMESTIK_VERSION (sortie GitLab de
       #                     release-tag), obligatoire. Vide avec DOMESTIK_RELEASE=false (sortie de
       #                     release-tag : pas de release dans ce pipeline) : rien à faire, code 0,
@@ -286,6 +293,39 @@ spec:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in
@@ -364,6 +404,9 @@ spec:
       if [ -n "$candidate_tag" ]; then valid_tag "$candidate_tag"; fi
       if [ "$candidate_from" = parent ]; then
         need_env DOMESTIK_CONFIG_REPO DOMESTIK_CONFIG_TOKEN
+        component="$(input component "${DOMESTIK_COMPONENT:-}")"
+        [ -z "$component" ] || valid_component "$component"
+        dev_file="$(env_dir "$component" dev)/image.yaml"
         ensure_pkgs crane git yq
       else
         ensure_pkgs crane git
@@ -475,7 +518,7 @@ spec:
       # Tag de release déjà présent (pipeline relancé) : vide s'il n'existe pas encore.
       existing="$(crane digest "$dst" 2>/dev/null || true)"
 
-      # Mode parent : l'image candidate doit être celle que dev fait tourner (envs/dev/image.yaml du repo
+      # Mode parent : l'image candidate doit être celle que dev fait tourner ($dev_file du repo
       # de config, même digest) : elle a passé test, scan et deploy-dev. Seulement avant une publication :
       # si le tag de release existe déjà (reprise après un release-tag en échec), dev a pu bouger depuis
       # et rien n'est publié. Identifiants par credential helper (ni URL, ni ligne de commande).
@@ -485,11 +528,12 @@ spec:
         git -c credential.helper= -c "credential.helper=$helper" \
           clone --quiet --depth=1 --single-branch "$DOMESTIK_CONFIG_REPO" "$work/config" 2>"$work/err" </dev/null \
           || die "cannot clone the config repo to check the image deployed in dev: $(head -c 500 "$work/err")"
+        check_component_dir "$work/config" "$component"
         dev_digest=
-        if [ -f "$work/config/envs/dev/image.yaml" ]; then
-          dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/envs/dev/image.yaml" 2>/dev/null || true)"
+        if [ -f "$work/config/$dev_file" ]; then
+          dev_digest="$(yq '.image.digest | select(tag == "!!str")' "$work/config/$dev_file" 2>/dev/null || true)"
         fi
-        [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev (envs/dev/image.yaml of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
+        [ "$dev_digest" = "$digest" ] || die "candidate $src ($digest) is not the image deployed in dev ($dev_file of the config repo: ${dev_digest:-no digest}): run the release again once this commit is deployed in dev"
         log "candidate is the image deployed in dev ($digest)"
       fi
 
