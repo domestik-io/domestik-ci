@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/domestik-io/domestik-ci/compare/v1.3.0...v1.3.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* update the open release PR through the REST API (DOM-103) ([#32](https://github.com/domestik-io/domestik-ci/issues/32)) ([53b32dd](https://github.com/domestik-io/domestik-ci/commit/53b32dd6d439b2183ca26479e468d32b288724e0))
+
 ## [1.3.0](https://github.com/domestik-io/domestik-ci/compare/v1.2.0...v1.3.0) (2026-12-24)
 
 
