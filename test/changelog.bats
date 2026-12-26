@@ -205,15 +205,39 @@ case "$*" in "pr list"*) echo "" ;; esac'
   excludes "$(cat "$CALLS")" s3cr3t
 }
 
-@test "changelog simple on GitHub edits the open PR" {
+# `gh pr edit` of the job image (gh 2.72) reads projectCards, a field GitHub removed (DOM-103).
+GH_OPEN_PR='case "$*" in
+  "pr list"*) echo 12 ;;
+  "pr edit"*) echo "GraphQL: Projects (classic) is being deprecated (repository.pullRequest.projectCards)" >&2; exit 1 ;;
+  *"body=@"*) for a in "$@"; do case "$a" in body=@*) sed "s/^/body: /" "${a#body=@}" >>"$CALLS" ;; esac; done ;;
+esac'
+
+@test "changelog simple on GitHub updates the open PR through the REST API" {
   unset GITLAB_CI
   export DOMESTIK_PLATFORM=github INPUT_REPOSITORY=acme/shop
-  stub_script gh 'case "$*" in "pr list"*) echo 12 ;; esac'
+  stub_script gh "$GH_OPEN_PR"
   commit 'feat: first feature'
   run_script changelog
   [ "$status" -eq 0 ]
-  called '^gh pr edit 12 --repo acme/shop --title chore\(release\): 0.1.0'
-  not_called '^gh pr create'
+  [ "$output" = 0.1.0 ]
+  called '^gh api -X PATCH repos/acme/shop/pulls/12 -f title=chore\(release\): 0.1.0 -F body=@'
+  called '^body: Release 0.1.0, prepared by Domestik'
+  called '^body: - first feature'
+  not_called '^gh pr (edit|create)'
+}
+
+@test "changelog simple on GitHub reports why the open PR cannot be updated" {
+  unset GITLAB_CI
+  export DOMESTIK_PLATFORM=github INPUT_REPOSITORY=acme/shop
+  stub_script gh 'case "$*" in
+  "pr list"*) echo 12 ;;
+  *"pulls/12"*) echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1 ;;
+esac'
+  commit 'feat: first feature'
+  run_script changelog
+  [ "$status" -eq 1 ]
+  contains "$stderr" "cannot update pull request #12"
+  contains "$stderr" "HTTP 403"
 }
 
 @test "changelog gitflow on GitHub sets the required status on the changelog commit" {

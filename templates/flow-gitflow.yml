@@ -3863,8 +3863,10 @@ workflow:
           --json number --jq '.[0].number // empty' 2>"$work/err")" || die "gh pr list failed: $(head -c 300 "$work/err")"
         printf '%s' "$body" >"$work/body.md"
         if [ -n "$number" ]; then
-          gh pr edit "$number" --repo "$repository" --title "$title" --body-file "$work/body.md" >&2 \
-            || die "gh pr edit $number failed"
+          # Not `gh pr edit`: the gh of the job image reads projectCards, a GraphQL field GitHub removed.
+          gh api -X PATCH "repos/$repository/pulls/$number" -f "title=$title" -F "body=@$work/body.md" \
+            >/dev/null 2>"$work/err" \
+            || die "cannot update pull request #$number: $(head -c 300 "$work/err")"
           log "updated pull request #$number $release_branch -> $target"
         else
           gh pr create --repo "$repository" --head "$release_branch" --base "$target" --title "$title" \
