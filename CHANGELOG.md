@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/domestik-io/domestik-ci/compare/v1.3.1...v1.4.0) (2026-12-27)
+
+
+### Features
+
+* deploy and promote read the folder of a component ([#34](https://github.com/domestik-io/domestik-ci/issues/34)) ([a60ad5e](https://github.com/domestik-io/domestik-ci/commit/a60ad5eae4663edfc19ace406abaa59fbc7cbb5e))
+
 ## [1.3.1](https://github.com/domestik-io/domestik-ci/compare/v1.3.0...v1.3.1) (2026-12-26)
 
 
