@@ -180,3 +180,21 @@ lib() {
     [ "$status" -eq 1 ]
   done
 }
+
+@test "env_dir puts the environment under the component when there is one" {
+  lib "env_dir '' dev; env_dir web prod"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'envs/dev\ncomponents/web/envs/prod')" ]
+}
+
+@test "valid_component accepts component names and refuses the others" {
+  for c in a app web-2 abcdefghijklmnopqrst; do
+    lib "valid_component '$c'"
+    [ "$status" -eq 0 ]
+  done
+  for c in '' 2web -web web- Web wEb 'a b' 'a/b' '../x' abcdefghijklmnopqrstu; do
+    lib "valid_component '$c'"
+    [ "$status" -eq 1 ]
+    contains "$stderr" "invalid component"
+  done
+}

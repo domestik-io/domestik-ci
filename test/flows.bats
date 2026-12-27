@@ -419,6 +419,20 @@ PY
   done
 }
 
+# DOM-59 : tout job qui lit le repo de config reçoit le composant du dépôt (variable vide pour un
+# projet sans composants).
+@test "flows pass DOMESTIK_COMPONENT to every job that reads the config repo" {
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    jobs="$(yq '.jobs | to_entries | .[] | select(.value.env.DOMESTIK_CONFIG_REPO) | .key' "$w")"
+    [ -n "$jobs" ]
+    for j in $jobs; do
+      [ "$(yq ".jobs[\"$j\"].env.DOMESTIK_COMPONENT" "$w")" = '${{ vars.DOMESTIK_COMPONENT }}' ] \
+        || { echo "$f $j : DOMESTIK_COMPONENT absent" >&2; return 1; }
+    done
+  done
+}
+
 # B02 (décision 5) : sur GitLab, le build buildpacks prend jammy-base, et jammy-full seulement
 # pour un projet PHP (composer.json), comme gh-run.sh sur GitHub.
 @test "gitlab build jobs pick the Paketo full builder only for a PHP project" {

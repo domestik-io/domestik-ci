@@ -7,6 +7,9 @@ inputs:
   candidate_from:
     description: "Calcul du candidat au lieu de candidate_tag : rc (plus grand <release_tag>-rc.<n> du registre) ou parent (dev-<sha court du commit précédent sur main)."
     default: ""
+  component:
+    description: Composant du projet, lu avec candidate_from parent ; vide pour DOMESTIK_COMPONENT.
+    default: ""
   release_tag:
     description: Tag de release, par exemple 1.4.0.
     required: true
@@ -28,6 +31,7 @@ runs:
       env:
         INPUT_CANDIDATE_TAG: ${{ inputs.candidate_tag }}
         INPUT_CANDIDATE_FROM: ${{ inputs.candidate_from }}
+        INPUT_COMPONENT: ${{ inputs.component }}
         INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         INPUT_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" promote

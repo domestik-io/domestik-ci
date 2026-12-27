@@ -427,3 +427,48 @@ release_branch() {
   contains "$stderr" "already promoted"
   [ "$output" = "$RC_DIGEST" ]
 }
+
+# dev_component DIGEST COMPONENT : repo de config dont components/<c>/envs/dev/image.yaml désigne
+# l'image DIGEST (envs/dev garde un autre digest).
+dev_component() {
+  dev_deployed "sha256:$(printf '%064d' 9)"
+  local seed="$BATS_TEST_TMPDIR/config-seed"
+  mkdir -p "$seed/components/$2/envs/dev"
+  printf 'image:\n  digest: %s\n' "$1" >"$seed/components/$2/envs/dev/image.yaml"
+  git -C "$seed" add . && git -C "$seed" commit -qm component
+  git -C "$seed" push -q "$BATS_TEST_TMPDIR/config.git" HEAD
+}
+
+# parent_release : image dev du commit candidat, puis commit de release.
+parent_release() {
+  crane tag "$DOMESTIK_IMAGE:1.0.0-rc.1" "dev-$(printf '%s' "$CANDIDATE" | cut -c1-8)" >/dev/null 2>&1
+  echo '## [1.0.0]' >>CHANGELOG.md && git commit -qam 'chore(release): 1.0.0'
+}
+
+@test "promote parent reads the dev image of the component" {
+  parent_release
+  dev_component "$RC_DIGEST" app
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent DOMESTIK_COMPONENT=app run_script promote
+  [ "$status" -eq 0 ]
+  [ "$output" = "$RC_DIGEST" ]
+}
+
+@test "promote parent component input wins over DOMESTIK_COMPONENT" {
+  parent_release
+  dev_component "$RC_DIGEST" api
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent INPUT_COMPONENT=api DOMESTIK_COMPONENT=web run_script promote
+  [ "$status" -eq 0 ]
+}
+
+@test "promote parent fails on a missing component folder, or without one on a config repo with components/" {
+  parent_release
+  dev_component "$RC_DIGEST" app
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent DOMESTIK_COMPONENT=cms run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "component cms not found in the config repo (components/cms/ missing)"
+  INPUT_CANDIDATE_TAG= INPUT_CANDIDATE_FROM=parent run_script promote
+  [ "$status" -eq 1 ]
+  contains "$stderr" "the config repo has components/: set DOMESTIK_COMPONENT"
+  run crane digest "$DOMESTIK_IMAGE:1.0.0"
+  [ "$status" -ne 0 ]
+}

@@ -111,14 +111,14 @@ exec '$REAL_GIT' \"\$@\""
   [ "$(grep -c 'push' "$CALLS")" -eq 2 ]
 }
 
-@test "deploy gives up after 5 rejected pushes" {
+@test "deploy gives up after 10 rejected pushes" {
   stub_script git "case \" \$* \" in
   *' push '*) echo ' ! [rejected]        HEAD -> main (fetch first)' >&2; exit 1 ;;
 esac
 exec '$REAL_GIT' \"\$@\""
   DOMESTIK_DEPLOY_RETRY_DELAY=0 run_script deploy
   [ "$status" -eq 1 ]
-  [ "$(grep -c 'push' "$CALLS")" -eq 5 ]
+  [ "$(grep -c 'push' "$CALLS")" -eq 10 ]
   contains "$stderr" "fetch first"
   [ "$(commits | head -n 1)" = init ]
 }
@@ -385,4 +385,71 @@ release_history() {
   [ "$status" -eq 1 ]
   contains "$stderr" "unknown version_from"
   [ "$(commits | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+# seed_components NOM… : ajoute au repo de config un dossier components/<c>/envs/dev par composant.
+seed_components() {
+  local c
+  git clone -q "$BATS_TEST_TMPDIR/config.git" "$BATS_TEST_TMPDIR/comp"
+  for c in "$@"; do
+    mkdir -p "$BATS_TEST_TMPDIR/comp/components/$c/envs/dev"
+    printf 'image: {}\n' >"$BATS_TEST_TMPDIR/comp/components/$c/envs/dev/image.yaml"
+  done
+  git -C "$BATS_TEST_TMPDIR/comp" add components
+  git -C "$BATS_TEST_TMPDIR/comp" commit -qm components
+  git -C "$BATS_TEST_TMPDIR/comp" push -q origin HEAD
+}
+
+# last_changed : fichiers du dernier commit du repo de config.
+last_changed() {
+  git --git-dir="$BATS_TEST_TMPDIR/config.git" diff --name-only HEAD~1 HEAD
+}
+
+@test "deploy writes components/<c>/envs/<env>/image.yaml when the component is set" {
+  seed_components app
+  DOMESTIK_COMPONENT=app run_script deploy
+  [ "$status" -eq 0 ]
+  [ "$(last_changed)" = components/app/envs/dev/image.yaml ]
+  [ "$(config_file components/app/envs/dev/image.yaml | yq .image.tag)" = dev-1234abcd ]
+}
+
+@test "deploy component input wins over DOMESTIK_COMPONENT" {
+  seed_components api web
+  INPUT_COMPONENT=api DOMESTIK_COMPONENT=web run_script deploy
+  [ "$status" -eq 0 ]
+  [ "$(last_changed)" = components/api/envs/dev/image.yaml ]
+}
+
+@test "deploy fails when the component folder is missing" {
+  seed_components app
+  DOMESTIK_COMPONENT=cms run_script deploy
+  [ "$status" -eq 1 ]
+  contains "$stderr" "component cms not found in the config repo (components/cms/ missing)"
+  [ "$(commits | head -n 1)" = components ]
+}
+
+@test "deploy fails without a component on a config repo that has components/" {
+  seed_components app
+  run_script deploy
+  [ "$status" -eq 1 ]
+  contains "$stderr" "the config repo has components/: set DOMESTIK_COMPONENT"
+  [ "$(commits | head -n 1)" = components ]
+}
+
+@test "deploy is a no-op when the env folder of the component is absent" {
+  seed_components app
+  INPUT_ENV=staging DOMESTIK_COMPONENT=app run_script deploy
+  [ "$status" -eq 0 ]
+  contains "$stderr" "no staging environment in the config repo (components/app/envs/staging/ missing): nothing to deploy"
+  [ "$(commits | head -n 1)" = components ]
+}
+
+@test "deploy rejects an invalid component" {
+  stub_script git "exec '$REAL_GIT' \"\$@\""
+  for c in '../x' Web web- abcdefghijklmnopqrstu; do
+    DOMESTIK_COMPONENT="$c" run_script deploy
+    [ "$status" -eq 1 ]
+    contains "$stderr" "invalid component"
+  done
+  excludes "$(cat "$CALLS" 2>/dev/null || true)" clone
 }

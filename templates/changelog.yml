@@ -279,6 +279,39 @@ spec:
         fi
       }
 
+      # valid_component NOM : échoue si NOM n'est pas un nom de composant
+      # (^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$). Il entre dans un chemin du repo de config.
+      valid_component() {
+        case "$1" in
+          [abcdefghijklmnopqrstuvwxyz]*) ;;
+          *) die "invalid component: $1" ;;
+        esac
+        case "$1" in
+          *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | *-) die "invalid component: $1 (lowercase letters, digits and hyphens)" ;;
+        esac
+        [ "${#1}" -le 20 ] || die "invalid component: $1 (20 characters at most)"
+      }
+
+      # env_dir COMPONENT ENV : dossier de l'environnement dans le repo de config,
+      # components/<c>/envs/<e>, ou envs/<e> sans composant.
+      env_dir() {
+        if [ -n "$1" ]; then
+          printf 'components/%s/envs/%s\n' "$1" "$2"
+        else
+          printf 'envs/%s\n' "$2"
+        fi
+      }
+
+      # check_component_dir REPO COMPONENT : échoue si le clone REPO du repo de config n'a pas le dossier
+      # du composant, ou si aucun composant n'est donné alors que le repo en a.
+      check_component_dir() {
+        if [ -n "$2" ]; then
+          [ -d "$1/components/$2" ] || die "component $2 not found in the config repo (components/$2/ missing)"
+        elif [ -d "$1/components" ]; then
+          die "the config repo has components/: set DOMESTIK_COMPONENT"
+        fi
+      }
+
       # valid_version VERSION : échoue si VERSION n'est pas de la forme x.y.z (entiers sans zéro initial).
       valid_version() {
         case "$1" in

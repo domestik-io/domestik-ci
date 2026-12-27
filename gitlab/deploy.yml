@@ -1,12 +1,15 @@
 # Source du composant deploy (voir tools/gentemplates) : commit de envs/<env>/image.yaml.
 spec:
-  description: "Déploie une image : commit de envs/<env>/image.yaml dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
+  description: "Déploie une image : commit de envs/<env>/image.yaml (components/<c>/envs/<env>/image.yaml avec un composant) dans le repo de config, rien d'autre. Documentation : docs/components/deploy.md"
   inputs:
     stage:
       default: deploy
       description: Stage du job domestik:deploy.
     env:
       description: Environnement (dossier envs/<env>/ du repo de config).
+    component:
+      default: ""
+      description: Composant du projet (dossier components/<c>/ du repo de config) ; vide pour DOMESTIK_COMPONENT.
     tag:
       default: dev-$CI_COMMIT_SHORT_SHA
       description: Tag de l'image déployée (variables CI acceptées).
@@ -33,6 +36,7 @@ spec:
       optional: true
   variables:
     INPUT_ENV: $[[ inputs.env ]]
+    INPUT_COMPONENT: $[[ inputs.component ]]
     INPUT_TAG: $[[ inputs.tag ]]
     INPUT_DIGEST: $[[ inputs.digest ]]
     INPUT_REVISION: $CI_COMMIT_SHA
