@@ -114,3 +114,95 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "$(printf 'pip install -r requirements.txt\npip install -r requirements-dev.txt\npython -m ruff check .')" ]
 }
+
+# DOM-113 : entrée path, le dossier du dépôt où tourne le composant.
+node_in() {
+  mkdir -p "$1"
+  touch "$1/package.json" "$1/package-lock.json"
+  stub_script npm 'pwd -P >>"$CALLS"'
+}
+
+physical() { (cd -- "$1" && pwd -P); }
+
+@test "lint runs in path" {
+  touch go.mod
+  node_in apps/web
+  INPUT_PATH=apps/web run_script lint
+  [ "$status" -eq 0 ]
+  called '^npm ci$'
+  called "^$(physical "$WORK/apps/web")$"
+  not_called '^go '
+}
+
+@test "lint runs the script input in path" {
+  mkdir -p apps/web
+  stub_script custom 'pwd -P >>"$CALLS"'
+  INPUT_PATH=apps/web INPUT_SCRIPT=custom run_script lint
+  [ "$status" -eq 0 ]
+  called "^$(physical "$WORK/apps/web")$"
+}
+
+@test "lint fails when path is missing" {
+  touch package.json
+  INPUT_PATH=apps/web run_script lint
+  [ "$status" -eq 1 ]
+  contains "$stderr" "path not found: apps/web"
+  [ ! -s "$CALLS" ]
+}
+
+@test "lint rejects a path outside the repository" {
+  touch package.json
+  local p
+  for p in ../x /etc .. a/../.. ./apps apps/ a//b 'a b' 'a#b' "$(printf '%0256d' 0)"; do
+    mkdir -p apps a/b "a b" "a#b"
+    INPUT_PATH="$p" run_script lint
+    [ "$status" -eq 1 ] || { echo "accepted: $p" >&2; return 1; }
+    contains "$stderr" "input path must stay inside the repository"
+  done
+  [ ! -s "$CALLS" ]
+}
+
+@test "lint refuses a path whose symlink leads outside the repository" {
+  touch package.json
+  node_in "$BATS_TEST_TMPDIR/outside"
+  node_in "$BATS_TEST_TMPDIR/work-evil"
+  mkdir apps
+  ln -s "$BATS_TEST_TMPDIR/outside" apps/out
+  ln -s ../../work-evil apps/trap
+  ln -s .. parent
+  local p
+  for p in apps/out apps/trap parent; do
+    INPUT_PATH="$p" run_script lint
+    [ "$status" -eq 1 ] || { echo "accepted: $p" >&2; return 1; }
+    contains "$stderr" "input path must stay inside the repository"
+  done
+  not_called '^npm'
+}
+
+@test "lint follows a symlink that stays inside the repository" {
+  node_in real/web
+  ln -s real link
+  INPUT_PATH=link/web run_script lint
+  [ "$status" -eq 0 ]
+  called "^$(physical "$WORK/real/web")$"
+}
+
+@test "lint accepts a path that starts with a dash" {
+  local p
+  for p in - -x; do
+    : >"$CALLS"
+    node_in "./$p"
+    OLDPWD=/ INPUT_PATH="$p" run_script lint
+    [ "$status" -eq 0 ]
+    called "^$(physical "$WORK/$p")$"
+  done
+}
+
+@test "lint in path still passes no DOMESTIK_* secret" {
+  mkdir -p apps/web && touch apps/web/package.json
+  export_secrets
+  env_dump_stub npm
+  INPUT_PATH=apps/web run_script lint
+  [ "$status" -eq 0 ]
+  assert_no_secret
+}

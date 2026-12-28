@@ -125,3 +125,37 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "$(printf 'pip install .\npip install -r requirements-dev.txt\npytest')" ]
 }
+
+# DOM-113 : entrée path.
+@test "test runs in path" {
+  touch go.mod
+  mkdir -p apps/web && touch apps/web/package.json
+  stub_script npm 'pwd -P >>"$CALLS"'
+  INPUT_PATH=apps/web run_script test
+  [ "$status" -eq 0 ]
+  called '^npm test$'
+  called "^$(cd apps/web && pwd -P)$"
+  not_called '^go '
+}
+
+@test "test runs the script input in path" {
+  mkdir -p apps/web
+  stub_script custom 'pwd -P >>"$CALLS"'
+  INPUT_PATH=apps/web INPUT_SCRIPT=custom run_script test
+  [ "$status" -eq 0 ]
+  called "^$(cd apps/web && pwd -P)$"
+}
+
+@test "test fails when path is missing or outside the repository" {
+  touch package.json
+  INPUT_PATH=apps/web run_script test
+  [ "$status" -eq 1 ]
+  contains "$stderr" "path not found: apps/web"
+  local p
+  for p in ../x /etc; do
+    INPUT_PATH="$p" run_script test
+    [ "$status" -eq 1 ]
+    contains "$stderr" "input path must stay inside the repository"
+  done
+  [ ! -s "$CALLS" ]
+}

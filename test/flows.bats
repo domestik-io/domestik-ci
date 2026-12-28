@@ -534,3 +534,202 @@ github_examples() {
   echo "$output"
   [ "$status" -eq 1 ]
 }
+
+# DOM-113 : entrées path, context, dockerfile et strategy. L'image des jobs est celle que les
+# rules: de GitLab choisissent (test/flows/images.sh, gitlab-ci-local).
+
+need_gcl() {
+  command -v gitlab-ci-local >/dev/null || command -v npx >/dev/null || [ -n "${GITLAB_CI_LOCAL:-}" ] ||
+    skip "gitlab-ci-local (ou npx) absent"
+}
+
+# repo DOSSIER NOM... : dépôt d'essai $BATS_TEST_TMPDIR/DOSSIER avec les fichiers NOM.
+repo() {
+  local d="$BATS_TEST_TMPDIR/$1" f
+  shift
+  mkdir -p "$d"
+  : >"$d/README"
+  for f in "$@"; do
+    mkdir -p "$d/$(dirname "$f")"
+    echo '{}' >"$d/$f"
+  done
+  printf '%s\n' "$d"
+}
+
+# images COMPOSANT DOSSIER [entrée=valeur ...] : sortie de images.sh.
+images() {
+  bash "$BATS_TEST_DIRNAME/flows/images.sh" "$@"
+}
+
+# image_of_job SORTIE JOB : image choisie pour JOB.
+image_of_job() {
+  printf '%s\n' "$1" | awk -v j="$2" '$1 == j { print $2 }'
+}
+
+# expect_images COMPOSANT DOSSIER LINT BUILD [entrée=valeur ...] : images de lint/test et de build
+# (« - » : le composant n'a pas ce job).
+expect_images() {
+  local component="$1" dir="$2" stack="$3" build="$4" out j
+  shift 4
+  out="$(images "$component" "$dir" "$@")"
+  for j in lint test build; do
+    case "$component:$j" in
+      flow-*:* | "$j:$j") ;;
+      *) continue ;;
+    esac
+    local want="$stack"
+    [ "$j" != build ] || want="$build"
+    [ "$(image_of_job "$out" "$j")" = "$want" ] || {
+      printf '%s %s %s : %s attendu %s, obtenu :\n%s\n' "$component" "${dir##*/}" "$*" "$j" "$want" "$out" >&2
+      return 1
+    }
+  done
+}
+
+# Table : fichiers du dépôt | image lint/test | image build.
+image_table() {
+  cat <<'EOF'
+Dockerfile|alpine|kaniko
+composer.json|php|cnb-php
+composer.json Dockerfile|php|kaniko
+package.json|node|cnb
+go.mod|go|cnb
+requirements.txt|python|cnb
+|alpine|cnb
+EOF
+}
+
+@test "gitlab flows choose the same images as before without the new inputs" {
+  need_gcl
+  local files stack build n=0 d
+  while IFS='|' read -r files stack build; do
+    n=$((n + 1))
+    d="$(repo "r$n" $files)"
+    expect_images flow-gitflow "$d" "$stack" "$build"
+    expect_images flow-simple "$d" "$stack" "$build"
+  done < <(image_table)
+}
+
+@test "gitlab flows choose the images from path when it is given" {
+  need_gcl
+  local files stack build n=0 d f in_path
+  while IFS='|' read -r files stack build; do
+    n=$((n + 1))
+    in_path=
+    for f in $files; do in_path="$in_path apps/web/$f"; done
+    # Leurres à la racine : ni go.mod ni Dockerfile n'y décident quand path est donné.
+    d="$(repo "r$n" go.mod Dockerfile $in_path)"
+    expect_images flow-gitflow "$d" "$stack" "$build" path=apps/web
+  done < <(image_table)
+  expect_images flow-simple "$(repo s go.mod Dockerfile apps/web/package.json)" node cnb path=apps/web
+  # path « . » vaut path vide.
+  expect_images flow-gitflow "$(repo dot go.mod Dockerfile)" go kaniko path=.
+}
+
+@test "gitlab flows look for the Dockerfile where the script will" {
+  need_gcl
+  local d
+  d="$(repo a Dockerfile apps/web/package.json)"
+  # dockerfile donné : lui seul décide.
+  expect_images flow-gitflow "$d" node kaniko path=apps/web context=. dockerfile=Dockerfile
+  expect_images flow-gitflow "$d" node cnb path=apps/web dockerfile=docker/missing.Dockerfile
+  expect_images flow-gitflow "$d" node cnb path=apps/web
+  expect_images flow-gitflow "$(repo b apps/web/package.json docker/app.Dockerfile)" node kaniko path=apps/web dockerfile=docker/app.Dockerfile
+  # strategy est honorée.
+  expect_images flow-gitflow "$d" alpine cnb strategy=buildpack
+  expect_images flow-gitflow "$(repo c package.json)" node kaniko strategy=dockerfile
+  expect_images flow-simple "$d" alpine cnb strategy=buildpack
+  # composer.json du contexte, de path ou de la racine : jammy-full.
+  expect_images flow-gitflow "$(repo e app/composer.json)" alpine cnb-php context=app
+  expect_images flow-gitflow "$(repo f composer.json apps/web/package.json)" node cnb-php path=apps/web
+}
+
+@test "gitlab flows keep kaniko when the client overrides INPUT_DOCKERFILE on domestik:build" {
+  need_gcl
+  local d
+  d="$(repo a Dockerfile docker/app.Dockerfile)"
+  BUILD_VARIABLES='INPUT_DOCKERFILE: docker/app.Dockerfile' expect_images flow-gitflow "$d" alpine kaniko
+  out="$(BUILD_VARIABLES='INPUT_DOCKERFILE: docker/app.Dockerfile' images flow-gitflow "$d")"
+  contains "$out" "DOCKERFILE=docker/app.Dockerfile"
+  BUILD_VARIABLES='INPUT_STRATEGY: buildpack' expect_images flow-simple "$d" alpine cnb
+}
+
+@test "gitlab unit components choose their image from path, and as before without it" {
+  need_gcl
+  local d
+  d="$(repo a go.mod Dockerfile apps/web/package.json)"
+  expect_images lint "$d" go -
+  expect_images test "$d" go -
+  expect_images build "$d" - kaniko
+  expect_images lint "$d" node - path=apps/web
+  expect_images test "$d" node - path=apps/web
+  expect_images build "$d" - cnb path=apps/web
+  expect_images build "$d" - kaniko path=apps/web context=. dockerfile=Dockerfile
+  expect_images build "$(repo b apps/web/Dockerfile)" - kaniko path=apps/web
+  expect_images build "$(repo c app/composer.json)" - cnb-php context=app
+  BUILD_VARIABLES='INPUT_DOCKERFILE: other' expect_images build "$d" - kaniko
+}
+
+@test "flows render path, context and dockerfile" {
+  need_gcl
+  local d out f w j
+  d="$(repo a Dockerfile apps/web/package.json)"
+  for f in gitflow simple; do
+    out="$(images "flow-$f" "$d" path=apps/web context=. dockerfile=Dockerfile strategy=auto)"
+    contains "$out" "lint node PATH=apps/web "
+    contains "$out" "test node PATH=apps/web "
+    contains "$out" "build kaniko PATH=apps/web CONTEXT=. DOCKERFILE=Dockerfile STRATEGY=auto"
+    w="$ROOT/.github/workflows/$f.yml"
+    for j in path context dockerfile strategy; do
+      [ "$(yq ".on.workflow_call.inputs.$j.type" "$w")" = string ]
+      [ "$(yq ".jobs.build.steps[] | select(.uses == \"domestik-io/domestik-ci/actions/build@v1\") | .with.$j" "$w")" = "\${{ inputs.$j }}" ]
+    done
+    for j in lint test; do
+      [ "$(yq ".jobs.$j.steps[] | select(.uses == \"domestik-io/domestik-ci/actions/$j@v1\") | .with.path" "$w")" = '${{ inputs.path }}' ]
+    done
+  done
+}
+
+@test "flows default context and dockerfile to path" {
+  need_gcl
+  local out f a w i
+  out="$(images flow-gitflow "$(repo a apps/web/Dockerfile)" path=apps/web)"
+  contains "$out" "build kaniko PATH=apps/web CONTEXT= DOCKERFILE= STRATEGY=auto"
+  for f in gitflow simple; do
+    w="$ROOT/.github/workflows/$f.yml"
+    for i in path context dockerfile; do
+      [ "$(yq ".on.workflow_call.inputs.$i.default" "$w")" = "" ]
+      [ "$(yq ".on.workflow_call.inputs.$i | has(\"default\")" "$w")" = true ]
+    done
+    [ "$(yq '.on.workflow_call.inputs.strategy.default' "$w")" = auto ]
+  done
+  for i in path context dockerfile; do
+    a="$ROOT/actions/build/action.yml"
+    [ "$(yq ".inputs.$i.default" "$a")" = "" ]
+    [ "$(yq ".inputs.$i | has(\"default\")" "$a")" = true ]
+    [ "$(yq ".runs.steps[0].env.INPUT_$(printf '%s' "$i" | tr a-z A-Z)" "$a")" = "\${{ inputs.$i }}" ]
+  done
+  for f in lint test; do
+    a="$ROOT/actions/$f/action.yml"
+    [ "$(yq '.inputs.path.default' "$a")" = . ]
+    [ "$(yq '.runs.steps[0].env.INPUT_PATH' "$a")" = '${{ inputs.path }}' ]
+  done
+}
+
+# R3 : une entrée voyage par une variable d'environnement, jamais dans le texte d'une commande.
+@test "flows and actions never put an input inside a run or script command" {
+  local f
+  for f in "$ROOT"/actions/*/action.yml "$ROOT"/.github/workflows/gitflow.yml "$ROOT"/.github/workflows/simple.yml; do
+    run yq '.. | select(tag == "!!map" and has("run")) | .run' "$f"
+    [ "$status" -eq 0 ]
+    excludes "$output" 'inputs.path'
+    excludes "$output" 'inputs.context'
+    excludes "$output" 'inputs.dockerfile'
+    excludes "$output" 'inputs.strategy'
+  done
+  for f in "$ROOT"/gitlab/*.yml; do
+    run yq 'select(documentIndex == 1) | .[] | select(tag == "!!map" and has("script")) | .script[]' "$f"
+    [ "$status" -eq 0 ]
+    excludes "$output" 'inputs.'
+  done
+}

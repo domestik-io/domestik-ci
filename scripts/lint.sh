@@ -2,7 +2,8 @@
 # shellcheck shell=sh
 # Composant lint : lance le linter de la stack s'il est configuré, sinon ne fait rien.
 #
-# Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
+# Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut),
+# path (dossier du dépôt où tourner, défaut . ; la stack y est détectée, le lockfile y est cherché).
 # Commandes par défaut :
 #   node    npm ci (npm install sans package-lock.json), puis npm run lint --if-present
 #   python  si ruff est déclaré (requirements*.txt ou pyproject.toml) : installation des
@@ -15,6 +16,9 @@
 
 # Aucun secret de déploiement pour le code du client et de ses dépendances.
 drop_secrets
+
+# Tout le composant, commande du client comprise, tourne dans path.
+enter_path
 
 script="$(input script "")"
 if [ -n "$script" ]; then

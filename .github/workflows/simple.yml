@@ -32,6 +32,22 @@ on:
         description: "Stack du dépôt : auto (détection), node, python, php ou go."
         type: string
         default: auto
+      path:
+        description: "Dossier du dépôt où tournent lint et test, et où la stack est détectée ; vide pour la racine."
+        type: string
+        default: ""
+      context:
+        description: "Contexte du build, relatif à la racine du dépôt ; vide pour path."
+        type: string
+        default: ""
+      dockerfile:
+        description: "Chemin du Dockerfile, depuis la racine du dépôt ; vide pour <path>/Dockerfile."
+        type: string
+        default: ""
+      strategy:
+        description: "auto (kaniko si le Dockerfile existe, sinon buildpacks), dockerfile ou buildpack."
+        type: string
+        default: auto
       prod_approval:
         description: "auto, ou manual : la prod se déploie par un workflow_dispatch sur main (job deploy-prod-manual, environnement production), jamais au merge de release."
         type: string
@@ -69,6 +85,7 @@ jobs:
       - uses: domestik-io/domestik-ci/actions/lint@v1
         with:
           stack: ${{ inputs.stack }}
+          path: ${{ inputs.path }}
 
   test:
     if: >-
@@ -84,6 +101,7 @@ jobs:
       - uses: domestik-io/domestik-ci/actions/test@v1
         with:
           stack: ${{ inputs.stack }}
+          path: ${{ inputs.path }}
 
   # build, push et scan dans un même job : l'image construite (image.tar) reste sur le runner. Rien
   # n'est publié dans le registre avant que test (et lint, s'il tourne) passe.
@@ -110,6 +128,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: domestik-io/domestik-ci/actions/build@v1
+        with:
+          path: ${{ inputs.path }}
+          context: ${{ inputs.context }}
+          dockerfile: ${{ inputs.dockerfile }}
+          strategy: ${{ inputs.strategy }}
       # PR : tag temporaire build-<run> (scan Harbor, nettoyé par la rétention) ; merge de travail
       # sur main : dev-<sha court>, le candidat que promote publiera au merge de la PR de release.
       - id: tag

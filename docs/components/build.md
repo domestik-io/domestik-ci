@@ -5,7 +5,7 @@
 Construit l'image de l'application, **sans démon Docker ni privilège** (sur GitLab Domestik, le job tourne sous gVisor). Job `domestik:build`.
 
 - **Dockerfile présent** : kaniko (fork maintenu `osscontainertools/kaniko`) construit l'image sans la pousser et l'écrit dans `image.tar`.
-- **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). Builder `paketobuildpacks/builder-jammy-base` (Node, Python, Go ; image de run `run-jammy-base`) ; pour un projet PHP (`composer.json` à la racine du dépôt ou du répertoire de build), `paketobuildpacks/builder-jammy-full`, seul builder Paketo qui embarque le buildpack PHP. Versions épinglées dans `images.env`. lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
+- **Pas de Dockerfile** : buildpacks Paketo (`lifecycle creator`). Builder `paketobuildpacks/builder-jammy-base` (Node, Python, Go ; image de run `run-jammy-base`) ; pour un projet PHP (`composer.json` dans le répertoire de build ; sur GitLab, un `composer.json` à la racine ou dans `path` suffit aussi à prendre ce builder, plus gros), `paketobuildpacks/builder-jammy-full`, seul builder Paketo qui embarque le buildpack PHP. Versions épinglées dans `images.env`. lifecycle ne sait que pousser : l'image part sous un tag temporaire `build-<id du pipeline>`, et son adresse par digest est écrite dans `image.ref`. Ces tags `build-*` sont à nettoyer par une règle de rétention Harbor.
 
 Dans les deux cas, l'image porte le label `org.opencontainers.image.revision` : le SHA du commit construit (`$CI_COMMIT_SHA` sur GitLab, `github.sha` sur GitHub). Le composant [promote](promote.md) s'en sert pour vérifier que le code mis en prod est bien celui de l'image validée. Avec kaniko, c'est l'option `--label` ; avec les buildpacks, la variable `BP_OCI_REVISION` de la plateforme, lue par le buildpack Paketo `image-labels`.
 
@@ -20,9 +20,29 @@ Le composant [push](push.md) publie ensuite l'image au bon tag, à partir de `im
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stage` | string | `build` | GitLab seulement : stage du job `domestik:build`. |
-| `context` | string | `.` | Répertoire de build, relatif à la racine du dépôt. |
-| `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile, relatif à la racine du dépôt (ou absolu). |
-| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. Les composants de flow ne l'exposent pas (`auto`) ; le champ `spec.build.strategy` du Project Domestik n'est pas utilisé pour l'instant : kaniko si Dockerfile, buildpacks sinon. |
+| `path` | string | vide | Dossier du composant dans le dépôt ; vide pour la racine. |
+| `context` | string | vide | Répertoire de build, relatif à la racine du dépôt ; vide pour `path`, ou la racine. |
+| `dockerfile` | string | vide | Chemin du Dockerfile, depuis la racine du dépôt (ou absolu) ; vide pour `<path>/Dockerfile`, ou `Dockerfile`. |
+| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. |
+
+### Code dans un sous-dossier
+
+`path` donne les valeurs par défaut de `context` et de `dockerfile`. Avec le code dans `apps/web` et le Dockerfile à la racine :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/build@1
+    inputs:
+      path: apps/web
+      context: .
+      dockerfile: Dockerfile
+```
+
+- `path` suit des règles strictes : chemin relatif (lettres, chiffres, `.`, `_`, `-` et `/`), sans segment `.` ni `..`, 255 caractères au plus.
+- `context` et `dockerfile` acceptent aussi les formes publiées depuis la 1.0 (`./app`, `app/`, chemin absolu), sans segment `..` et sans sortir du dépôt.
+- Aucun des trois ne peut mener hors du dépôt, même par un lien symbolique.
+- En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le job échoue : les buildpacks construiraient autre chose que `path`, sans le dire. Trois sorties : indiquer le Dockerfile avec `dockerfile`, retirer `context` pour que les buildpacks construisent `path`, ou poser `strategy: buildpack` pour construire `context` exprès.
+- `image.tar` et `image.ref` restent à la racine du dépôt.
 
 ## Sorties
 
