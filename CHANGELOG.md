@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/domestik-io/domestik-ci/compare/v1.4.0...v1.5.0) (2026-12-28)
+
+
+### Features
+
+* build a component from a subfolder ([#36](https://github.com/domestik-io/domestik-ci/issues/36)) ([52a216b](https://github.com/domestik-io/domestik-ci/commit/52a216bda56f829e99ff7360c93d97bbc27aad5a))
+
 ## [1.4.0](https://github.com/domestik-io/domestik-ci/compare/v1.3.1...v1.4.0) (2026-12-27)
 
 
