@@ -60,6 +60,8 @@ Sur GitHub, les mêmes entrées se passent sous `with:` à l'appel du workflow `
 
 Limite : le lockfile doit être dans `path` (il n'est pas cherché à la racine), et seul npm est géré (DOM-109). En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le build échoue au lieu de construire autre chose que `path` : indiquer le Dockerfile avec `dockerfile`, retirer `context`, ou poser `strategy: buildpack`. Sur GitLab, écrire `dockerfile` sans `./` et non absolu : sinon l'image du job est choisie pour les buildpacks. Détails dans [build](build.md).
 
+Un `dockerfile` donné et introuvable est une erreur. Sur GitLab, donner à `path` le dossier réel, pas un lien symbolique : `rules:exists` ne suit pas les liens. Sur GitLab, une variable `INPUT_CONTEXT`, `INPUT_DOCKERFILE` ou `INPUT_STRATEGY` déjà posée par le client l'emporte sur l'entrée du flow.
+
 ## Sorties
 
 Aucune : le pipeline produit les images dans Harbor, les commits de `envs/<env>/image.yaml` dans le repo de config, la MR de release (`CHANGELOG.md`) et le tag `vx.y.z`. Les sorties des jobs (`DOMESTIK_DIGEST`, `DOMESTIK_TAG`, `DOMESTIK_VERSION`, `DOMESTIK_RELEASE`) passent d'un job à l'autre.

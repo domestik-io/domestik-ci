@@ -133,7 +133,8 @@ jobs:
           path: ${{ inputs.path }}
           context: ${{ inputs.context }}
           dockerfile: ${{ inputs.dockerfile }}
-          strategy: ${{ inputs.strategy }}
+          # Un dockerfile nommé impose la stratégie dockerfile : absent, le build échoue.
+          strategy: ${{ inputs.dockerfile != '' && inputs.strategy == 'auto' && 'dockerfile' || inputs.strategy }}
       # PR : tag temporaire build-<run> (scan Harbor, nettoyé par la rétention) ; develop :
       # dev-<sha court> ; release/hotfix : x.y.z-rc.<numéro du run>.
       - id: tag

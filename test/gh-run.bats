@@ -288,3 +288,18 @@ run_gh() {
   [ "$status" -eq 0 ]
   called " $(image_of DOMESTIK_KANIKO_IMAGE) $RUN_SH/build.sh$"
 }
+
+@test "gh-run fails like build when a named Dockerfile is missing" {
+  mkdir -p "$WORK/apps/web"
+  INPUT_PATH=apps/web INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  INPUT_STRATEGY=dockerfile INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  not_called '^docker'
+  # Sans path, l'action unitaire garde le repli de v1.4.0.
+  INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_IMAGE) $RUN_SH/build.sh$"
+}

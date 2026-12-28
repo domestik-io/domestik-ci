@@ -42,6 +42,8 @@ include:
 - `context` et `dockerfile` acceptent aussi les formes publiées depuis la 1.0 (`./app`, `app/`, chemin absolu), sans segment `..` et sans sortir du dépôt.
 - Aucun des trois ne peut mener hors du dépôt, même par un lien symbolique.
 - En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le job échoue : les buildpacks construiraient autre chose que `path`, sans le dire. Trois sorties : indiquer le Dockerfile avec `dockerfile`, retirer `context` pour que les buildpacks construisent `path`, ou poser `strategy: buildpack` pour construire `context` exprès.
+- Un `dockerfile` donné et introuvable est une erreur. Exception : le composant unitaire (ou l'action) sans `path` se replie sur les buildpacks en `auto`, comme avant.
+- Sur GitLab, donner à `path` le dossier réel, pas un lien symbolique : `rules:exists` ne suit pas les liens.
 - `image.tar` et `image.ref` restent à la racine du dépôt.
 - Sur GitLab, écrire `dockerfile` sans `./` et non absolu : sinon l'image du job est choisie pour les buildpacks.
 

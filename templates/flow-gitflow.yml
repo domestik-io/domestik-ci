@@ -318,6 +318,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -868,6 +872,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -1427,6 +1435,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -1965,6 +1977,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -2580,6 +2596,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -3070,6 +3090,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -3642,6 +3666,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -4324,6 +4352,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -5007,6 +5039,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -5777,6 +5813,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -6394,6 +6434,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -7039,6 +7083,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else
@@ -7654,6 +7702,10 @@ workflow:
           build_strategy=dockerfile
         elif [ "$build_strategy" = dockerfile ]; then
           die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
         elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
           die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
         else

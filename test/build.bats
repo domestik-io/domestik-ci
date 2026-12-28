@@ -355,9 +355,10 @@ web_dockerfile() {
   contains "$stderr" "dockerfile"
   contains "$stderr" "context"
   contains "$stderr" "strategy: buildpack"
+  # Un Dockerfile nommé et absent : c'est ce message-là.
   INPUT_PATH=apps/web INPUT_CONTEXT=. INPUT_DOCKERFILE=missing INPUT_BUILD_ID=1 run_script build
   [ "$status" -eq 1 ]
-  contains "$stderr" "missing"
+  contains "$stderr" "Dockerfile not found: missing"
   not_called '^(executor|creator)'
 }
 
@@ -430,4 +431,38 @@ web_dockerfile() {
     [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
     called "^executor .*--context=dir://$WORK( |$)"
   done
+}
+
+# Un Dockerfile nommé et absent (faute de frappe) ne doit pas donner une autre image en silence.
+@test "build fails when a named Dockerfile is missing" {
+  touch Dockerfile
+  mkdir -p apps/web && touch apps/web/Dockerfile
+  # Entrée d'un flow GitLab, sans path puis avec.
+  DOMESTIK_INPUT_DOCKERFILE=docker/typo INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  contains "$stderr" "remove the dockerfile input to use the buildpacks"
+  DOMESTIK_INPUT_PATH=apps/web DOMESTIK_INPUT_DOCKERFILE=docker/typo INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  # Composant unitaire ou action avec path.
+  INPUT_PATH=apps/web INPUT_DOCKERFILE=docker/typo INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  not_called '^(executor|creator)'
+}
+
+@test "build keeps the buildpack fallback of v1.4.0 for INPUT_DOCKERFILE alone, or nothing" {
+  INPUT_DOCKERFILE=docker/typo INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 0 ]
+  called '^creator'
+  : >"$CALLS"
+  DOMESTIK_INPUT_PATH= DOMESTIK_INPUT_DOCKERFILE= DOMESTIK_INPUT_STRATEGY=auto INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 0 ]
+  called '^creator'
+  : >"$CALLS"
+  # La stratégie buildpack ne lit pas le Dockerfile.
+  DOMESTIK_INPUT_DOCKERFILE=docker/typo DOMESTIK_INPUT_STRATEGY=buildpack INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 0 ]
+  called '^creator'
 }

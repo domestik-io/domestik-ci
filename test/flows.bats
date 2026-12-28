@@ -681,7 +681,8 @@ EOF
     contains "$out" "test node PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web "
     contains "$out" "build kaniko PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web FLOW_CONTEXT=. FLOW_DOCKERFILE=Dockerfile FLOW_STRATEGY=auto"
     w="$ROOT/.github/workflows/$f.yml"
-    for j in path context dockerfile strategy; do
+    [ "$(yq '.on.workflow_call.inputs.strategy.type' "$w")" = string ]
+    for j in path context dockerfile; do
       [ "$(yq ".on.workflow_call.inputs.$j.type" "$w")" = string ]
       [ "$(yq ".jobs.build.steps[] | select(.uses == \"domestik-io/domestik-ci/actions/build@v1\") | .with.$j" "$w")" = "\${{ inputs.$j }}" ]
     done
@@ -788,5 +789,32 @@ EOF
       [ "$(yq "select(documentIndex == 1) | .\"domestik:$f\".variables | has(\"DOMESTIK_INPUT_PATH\")" "$ROOT/templates/$c.yml")" = true ]
       [ "$(yq "select(documentIndex == 1) | .\"domestik:$f\".variables | has(\"INPUT_PATH\")" "$ROOT/templates/$c.yml")" = false ]
     done
+  done
+}
+
+# GitHub : sans path, le script ne distingue pas l'entrée du flow de celle de l'action publiée ; le
+# workflow passe donc la stratégie dockerfile quand un dockerfile est nommé.
+@test "github flows turn a named dockerfile into the dockerfile strategy" {
+  local f expr
+  for f in gitflow simple; do
+    expr="$(yq '.jobs.build.steps[] | select(.uses == "domestik-io/domestik-ci/actions/build@v1") | .with.strategy' "$ROOT/.github/workflows/$f.yml")"
+    run python3 - "$BATS_TEST_DIRNAME/flows" "$expr" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+from gh_jobs import Parser
+for dockerfile, strategy, want in [
+    ("", "auto", "auto"),
+    ("", "dockerfile", "dockerfile"),
+    ("", "buildpack", "buildpack"),
+    ("docker/app", "auto", "dockerfile"),
+    ("docker/app", "dockerfile", "dockerfile"),
+    ("docker/app", "buildpack", "buildpack"),
+]:
+    got = Parser(sys.argv[2], {"inputs": {"dockerfile": dockerfile, "strategy": strategy}}, True).parse()
+    if got != want:
+        sys.exit(f"dockerfile={dockerfile!r} strategy={strategy!r}: {got!r}, expected {want!r}")
+PY
+    [ "$status" -eq 0 ] || { echo "$f: $output" >&2; return 1; }
   done
 }
