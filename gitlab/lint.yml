@@ -28,7 +28,8 @@ spec:
     INPUT_STACK: $[[ inputs.stack ]]
     INPUT_SCRIPT: $[[ inputs.script ]]
     INPUT_IMAGE: $[[ inputs.image ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    # Pas INPUT_PATH : un client peut déjà employer ce nom.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     # Aucune stack reconnue : le script échoue avec un message clair.
     DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
   rules:
@@ -48,35 +49,35 @@ spec:
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"

@@ -159,3 +159,21 @@ setup() {
   done
   [ ! -s "$CALLS" ]
 }
+
+# GitLab : l'entrée du flow arrive en DOMESTIK_INPUT_PATH ; INPUT_PATH peut servir au client.
+@test "test reads path from DOMESTIK_INPUT_PATH, and INPUT_PATH only without it" {
+  mkdir -p apps/web && touch apps/web/package.json
+  stub_script npm 'pwd -P >>"$CALLS"'
+  INPUT_PATH=elsewhere DOMESTIK_INPUT_PATH=apps/web run_script test
+  [ "$status" -eq 0 ]
+  called "^$(cd apps/web && pwd -P)$"
+  touch package.json
+  local v
+  for v in "" .; do
+    : >"$CALLS"
+    INPUT_PATH=elsewhere DOMESTIK_INPUT_PATH="$v" run_script test
+    [ "$status" -eq 0 ]
+    called "^npm test$"
+    called "^$(pwd -P)$"
+  done
+}

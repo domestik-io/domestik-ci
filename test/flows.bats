@@ -651,7 +651,8 @@ EOF
   BUILD_VARIABLES='INPUT_DOCKERFILE: docker/app.Dockerfile' expect_images flow-gitflow "$d" alpine kaniko
   out="$(BUILD_VARIABLES='INPUT_DOCKERFILE: docker/app.Dockerfile' images flow-gitflow "$d")"
   contains "$out" "DOCKERFILE=docker/app.Dockerfile"
-  BUILD_VARIABLES='INPUT_STRATEGY: buildpack' expect_images flow-simple "$d" alpine cnb
+  # Comme en v1.4.0, une variable du client ne change pas l'image des flows.
+  BUILD_VARIABLES='INPUT_STRATEGY: buildpack' expect_images flow-simple "$d" alpine kaniko
 }
 
 @test "gitlab unit components choose their image from path, and as before without it" {
@@ -676,9 +677,9 @@ EOF
   d="$(repo a Dockerfile apps/web/package.json)"
   for f in gitflow simple; do
     out="$(images "flow-$f" "$d" path=apps/web context=. dockerfile=Dockerfile strategy=auto)"
-    contains "$out" "lint node PATH=apps/web "
-    contains "$out" "test node PATH=apps/web "
-    contains "$out" "build kaniko PATH=apps/web CONTEXT=. DOCKERFILE=Dockerfile STRATEGY=auto"
+    contains "$out" "lint node PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web "
+    contains "$out" "test node PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web "
+    contains "$out" "build kaniko PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web FLOW_CONTEXT=. FLOW_DOCKERFILE=Dockerfile FLOW_STRATEGY=auto"
     w="$ROOT/.github/workflows/$f.yml"
     for j in path context dockerfile strategy; do
       [ "$(yq ".on.workflow_call.inputs.$j.type" "$w")" = string ]
@@ -694,7 +695,7 @@ EOF
   need_gcl
   local out f a w i
   out="$(images flow-gitflow "$(repo a apps/web/Dockerfile)" path=apps/web)"
-  contains "$out" "build kaniko PATH=apps/web CONTEXT= DOCKERFILE= STRATEGY=auto"
+  contains "$out" "build kaniko PATH= CONTEXT= DOCKERFILE= STRATEGY= FLOW_PATH=apps/web FLOW_CONTEXT= FLOW_DOCKERFILE= FLOW_STRATEGY=auto"
   for f in gitflow simple; do
     w="$ROOT/.github/workflows/$f.yml"
     for i in path context dockerfile; do
@@ -731,5 +732,61 @@ EOF
     run yq 'select(documentIndex == 1) | .[] | select(tag == "!!map" and has("script")) | .script[]' "$f"
     [ "$status" -eq 0 ]
     excludes "$output" 'inputs.'
+  done
+}
+
+# Un client v1 pose peut-être déjà ces variables : globales, sur le job surchargé ou dans son projet.
+@test "gitlab flows leave the build variables a client sets to the script, as in v1.4.0" {
+  need_gcl
+  local d out f v
+  d="$(repo a Dockerfile Dockerfile.prod frontend/package.json)"
+  v="$(printf 'INPUT_DOCKERFILE: Dockerfile.prod\nINPUT_CONTEXT: frontend\nINPUT_STRATEGY: buildpack')"
+  for f in gitflow simple; do
+    out="$(GLOBAL_VARIABLES="$v" images "flow-$f" "$d")"
+    contains "$out" "build kaniko PATH= CONTEXT=frontend DOCKERFILE=Dockerfile.prod STRATEGY=buildpack "
+  done
+  out="$(PROJECT_VARIABLES='INPUT_DOCKERFILE=Dockerfile.prod' images flow-gitflow "$d")"
+  contains "$out" "build kaniko PATH= CONTEXT= DOCKERFILE=Dockerfile.prod STRATEGY= "
+  # Entrée du flow et variable du client : le script reçoit les deux, celle du client l'emporte.
+  out="$(GLOBAL_VARIABLES='INPUT_CONTEXT: frontend' images flow-gitflow "$d" context=.)"
+  contains "$out" "CONTEXT=frontend "
+  contains "$out" "FLOW_CONTEXT=. "
+}
+
+# INPUT_PATH est un nom nouveau : un client peut s'en servir pour autre chose.
+@test "gitlab flows and unit components ignore a client INPUT_PATH" {
+  need_gcl
+  local d out f c
+  d="$(repo a go.mod Dockerfile other/package.json)"
+  for f in gitflow simple; do
+    out="$(GLOBAL_VARIABLES='INPUT_PATH: other' images "flow-$f" "$d")"
+    contains "$out" "lint go PATH=other "
+    contains "$out" "test go PATH=other "
+    contains "$out" "build kaniko PATH=other "
+    contains "$out" "FLOW_PATH= "
+  done
+  PROJECT_VARIABLES='INPUT_PATH=other' expect_images flow-gitflow "$d" go kaniko
+  for c in lint test build; do
+    out="$(GLOBAL_VARIABLES='INPUT_PATH: other' images "$c" "$d")"
+    case "$c" in
+      build) contains "$out" "build kaniko PATH=other " ;;
+      *) contains "$out" "$c go PATH=other " ;;
+    esac
+    out="$(PROJECT_VARIABLES='INPUT_PATH=other' images "$c" "$d")"
+    case "$c" in
+      build) contains "$out" "build kaniko " ;;
+      *) contains "$out" "$c go " ;;
+    esac
+  done
+  # Le script ne lit que DOMESTIK_INPUT_PATH, que chaque job GitLab définit, même vide.
+  for c in lint test build flow-gitflow flow-simple; do
+    for f in lint test build; do
+      case "$c:$f" in
+        flow-*:* | "$f:$f") ;;
+        *) continue ;;
+      esac
+      [ "$(yq "select(documentIndex == 1) | .\"domestik:$f\".variables | has(\"DOMESTIK_INPUT_PATH\")" "$ROOT/templates/$c.yml")" = true ]
+      [ "$(yq "select(documentIndex == 1) | .\"domestik:$f\".variables | has(\"INPUT_PATH\")" "$ROOT/templates/$c.yml")" = false ]
+    done
   done
 }

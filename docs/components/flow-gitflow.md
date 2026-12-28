@@ -60,7 +60,7 @@ include:
 
 Sur GitHub, les mêmes entrées se passent sous `with:` à l'appel du workflow `gitflow.yml`.
 
-Limite : le lockfile doit être dans `path` (il n'est pas cherché à la racine), et seul npm est géré (DOM-109). En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le build échoue au lieu de construire autre chose que `path` : indiquer le Dockerfile avec `dockerfile`, retirer `context`, ou poser `strategy: buildpack`. Détails dans [build](build.md).
+Limite : le lockfile doit être dans `path` (il n'est pas cherché à la racine), et seul npm est géré (DOM-109). En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le build échoue au lieu de construire autre chose que `path` : indiquer le Dockerfile avec `dockerfile`, retirer `context`, ou poser `strategy: buildpack`. Sur GitLab, écrire `dockerfile` sans `./` et non absolu : sinon l'image du job est choisie pour les buildpacks. Détails dans [build](build.md).
 
 ## Sorties
 

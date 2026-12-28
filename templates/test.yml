@@ -29,7 +29,8 @@ spec:
     INPUT_STACK: $[[ inputs.stack ]]
     INPUT_SCRIPT: $[[ inputs.script ]]
     INPUT_IMAGE: $[[ inputs.image ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    # Pas INPUT_PATH : un client peut déjà employer ce nom.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     # Aucune stack reconnue : le script échoue avec un message clair.
     DOMESTIK_STACK_IMAGE: "alpine:3.22"
   rules:
@@ -49,35 +50,35 @@ spec:
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_STACK == "auto" && ($INPUT_PATH != "" && $INPUT_PATH != ".")
+    - if: $INPUT_STACK == "auto" && ($DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != ".")
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
@@ -194,6 +195,19 @@ spec:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -269,7 +283,7 @@ spec:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -291,12 +305,12 @@ spec:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -309,7 +323,7 @@ spec:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;

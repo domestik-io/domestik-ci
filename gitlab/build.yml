@@ -28,7 +28,8 @@ spec:
     name: domestik-registry
     action: access
   variables:
-    INPUT_PATH: "$[[ inputs.path ]]"
+    # Pas INPUT_PATH : un client peut déjà employer ce nom.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     INPUT_CONTEXT: "$[[ inputs.context ]]"
     INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
     # L'entrée à part : un client peut surcharger INPUT_DOCKERFILE, et le Dockerfile de la racine
@@ -46,11 +47,11 @@ spec:
       exists: ["$[[ inputs.dockerfile ]]"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
-    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [Dockerfile]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
-    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/Dockerfile"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"

@@ -34,7 +34,7 @@ fi
 cd "$workspace"
 case "$component" in
   lint | test)
-    path="$(input path .)"
+    path="$(setting path .)"
     check_path "$path"
     image="$(input image "")"
     if [ -z "$image" ]; then

@@ -71,7 +71,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^feature\//
@@ -89,35 +89,35 @@ workflow:
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
@@ -132,7 +132,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "@@image ALPINE@@"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
@@ -150,35 +150,35 @@ workflow:
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image GO@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PHP@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image PYTHON@@"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "@@image NODE@@"
@@ -198,33 +198,32 @@ workflow:
     name: domestik-registry
     action: access
   variables:
-    INPUT_PATH: "$[[ inputs.path ]]"
-    INPUT_CONTEXT: "$[[ inputs.context ]]"
-    INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
-    INPUT_STRATEGY: $[[ inputs.strategy ]]
-    # L'entrée du flow à part : un client peut surcharger INPUT_DOCKERFILE, et le Dockerfile de la
-    # racine garde alors l'image kaniko.
-    DOMESTIK_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    # Les entrées du flow voyagent en DOMESTIK_INPUT_* : un client v1 pose peut-être déjà INPUT_*
+    # (variables: globales, job surchargé, variables du projet), et le script les lit d'abord.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_CONTEXT: "$[[ inputs.context ]]"
+    DOMESTIK_INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    DOMESTIK_INPUT_STRATEGY: $[[ inputs.strategy ]]
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
     DOMESTIK_BUILD_IMAGE: "@@image CNB@@"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
       when: never
-    - if: $INPUT_STRATEGY == "dockerfile"
+    - if: $DOMESTIK_INPUT_STRATEGY == "dockerfile"
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
     # Le Dockerfile que le script cherchera : l'entrée dockerfile, sinon <path>/Dockerfile, sinon
     # celui de la racine. Pas de kaniko avec la stratégie buildpack.
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE != ""
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE != ""
       exists: ["$[[ inputs.dockerfile ]]"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE == "" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [Dockerfile]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE == "" && $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/Dockerfile"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"

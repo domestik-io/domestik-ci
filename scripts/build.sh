@@ -46,7 +46,7 @@ case "$dockerfile" in
   /*) dockerfile_abs="$dockerfile" ;;
   *) dockerfile_abs="$root/$dockerfile" ;;
 esac
-if [ "$(input strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
+if [ "$(setting strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
 
 rm -f "$root/image.tar" "$root/image.ref"
 

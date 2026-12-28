@@ -179,6 +179,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -254,7 +267,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -276,12 +289,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -294,7 +307,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -552,7 +565,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "alpine:3.22"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^feature\//
@@ -570,35 +583,35 @@ workflow:
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
@@ -716,6 +729,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -791,7 +817,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -813,12 +839,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -831,7 +857,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -1099,7 +1125,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
-    INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "alpine:3.22"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
@@ -1117,35 +1143,35 @@ workflow:
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
     # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_PATH == "" || $INPUT_PATH == "."
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
       exists: [package.json]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/go.mod"]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/composer.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - if: $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
@@ -1262,6 +1288,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -1337,7 +1376,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -1359,12 +1398,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -1377,7 +1416,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -1631,33 +1670,32 @@ workflow:
     name: domestik-registry
     action: access
   variables:
-    INPUT_PATH: "$[[ inputs.path ]]"
-    INPUT_CONTEXT: "$[[ inputs.context ]]"
-    INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
-    INPUT_STRATEGY: $[[ inputs.strategy ]]
-    # L'entrée du flow à part : un client peut surcharger INPUT_DOCKERFILE, et le Dockerfile de la
-    # racine garde alors l'image kaniko.
-    DOMESTIK_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    # Les entrées du flow voyagent en DOMESTIK_INPUT_* : un client v1 pose peut-être déjà INPUT_*
+    # (variables: globales, job surchargé, variables du projet), et le script les lit d'abord.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_CONTEXT: "$[[ inputs.context ]]"
+    DOMESTIK_INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    DOMESTIK_INPUT_STRATEGY: $[[ inputs.strategy ]]
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
     DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
       when: never
-    - if: $INPUT_STRATEGY == "dockerfile"
+    - if: $DOMESTIK_INPUT_STRATEGY == "dockerfile"
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
     # Le Dockerfile que le script cherchera : l'entrée dockerfile, sinon <path>/Dockerfile, sinon
     # celui de la racine. Pas de kaniko avec la stratégie buildpack.
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE != ""
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE != ""
       exists: ["$[[ inputs.dockerfile ]]"]
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE == "" && ($INPUT_PATH == "" || $INPUT_PATH == ".")
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
       exists: [Dockerfile]
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
-    - if: $INPUT_STRATEGY != "buildpack" && $DOMESTIK_DOCKERFILE == "" && $INPUT_PATH != "" && $INPUT_PATH != "."
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
       exists: ["$[[ inputs.path ]]/Dockerfile"]
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
@@ -1788,6 +1826,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -1863,7 +1914,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -1885,12 +1936,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -1903,7 +1954,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -2132,7 +2183,7 @@ workflow:
         /*) dockerfile_abs="$dockerfile" ;;
         *) dockerfile_abs="$root/$dockerfile" ;;
       esac
-      if [ "$(input strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
+      if [ "$(setting strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
 
       rm -f "$root/image.tar" "$root/image.ref"
 
@@ -2390,6 +2441,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -2465,7 +2529,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -2487,12 +2551,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -2505,7 +2569,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -2867,6 +2931,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -2942,7 +3019,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -2964,12 +3041,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -2982,7 +3059,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -3426,6 +3503,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -3501,7 +3591,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -3523,12 +3613,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -3541,7 +3631,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -4095,6 +4185,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -4170,7 +4273,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -4192,12 +4295,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -4210,7 +4313,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -4765,6 +4868,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -4840,7 +4956,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -4862,12 +4978,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -4880,7 +4996,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -5522,6 +5638,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -5597,7 +5726,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -5619,12 +5748,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -5637,7 +5766,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -6126,6 +6255,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -6201,7 +6343,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -6223,12 +6365,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -6241,7 +6383,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -6758,6 +6900,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -6833,7 +6988,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -6855,12 +7010,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -6873,7 +7028,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;
@@ -7360,6 +7515,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -7435,7 +7603,7 @@ workflow:
 
       # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
       enter_path() {
-        _path="$(input path .)"
+        _path="$(setting path .)"
         check_path "$_path"
         if [ "$_path" != . ]; then
           log "working directory: $_path"
@@ -7457,12 +7625,12 @@ workflow:
       # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
       # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
       build_inputs() {
-        build_path="$(input path .)"
+        build_path="$(setting path .)"
         check_path "$build_path"
-        build_context="$(input context "$build_path")"
+        build_context="$(setting context "$build_path")"
         _dockerfile=Dockerfile
         if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
-        build_dockerfile="$(input dockerfile "$_dockerfile")"
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
         if [ -n "${1:-}" ]; then
           case "$build_context" in
             "$1") build_context=. ;;
@@ -7475,7 +7643,7 @@ workflow:
         _check_loose context "$build_context"
         [ -d "$build_context" ] || die "build directory not found: $build_context"
 
-        build_strategy="$(input strategy auto)"
+        build_strategy="$(setting strategy auto)"
         case "$build_strategy" in
           auto | dockerfile) ;;
           buildpack) return 0 ;;

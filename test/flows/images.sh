@@ -6,8 +6,10 @@
 #
 # <composant> : flow-gitflow, flow-simple, lint, test ou build (templates/<composant>.yml, ou
 # $TEMPLATES/<composant>.yml). $BUILD_VARIABLES : variables: ajoutées par le client à
-# domestik:build (« NOM: valeur », une par ligne). Sortie, une ligne par job :
-#   job image [PATH=… CONTEXT=… DOCKERFILE=… STRATEGY=…]
+# domestik:build (« NOM: valeur », une par ligne) ; $GLOBAL_VARIABLES : variables: globales du fichier
+# du client, même forme ; $PROJECT_VARIABLES : variables CI/CD du projet (« NOM=valeur », une par
+# ligne). Sortie, une ligne par job, avec les INPUT_* puis les DOMESTIK_INPUT_* reçues :
+#   job image PATH=… CONTEXT=… DOCKERFILE=… STRATEGY=… FLOW_PATH=… FLOW_CONTEXT=… …
 set -euo pipefail
 
 GITLAB_CI_LOCAL_VERSION=4.77.1
@@ -37,6 +39,10 @@ esac
 cp -R "$repo/." "$tmp/"
 cp "${TEMPLATES:-$root/templates}/$component.yml" "$tmp/component.yml"
 {
+  if [ -n "${GLOBAL_VARIABLES:-}" ]; then
+    printf 'variables:\n'
+    printf '%s\n' "$GLOBAL_VARIABLES" | sed 's/^/  /'
+  fi
   printf 'include:\n  - local: component.yml\n'
   if [ "$#" -gt 0 ]; then
     printf '    inputs:\n'
@@ -46,7 +52,7 @@ cp "${TEMPLATES:-$root/templates}/$component.yml" "$tmp/component.yml"
     image='$DOMESTIK_STACK_IMAGE'
     [ "$j" != build ] || image='$DOMESTIK_BUILD_IMAGE'
     printf '"domestik:%s":\n' "$j"
-    printf '  script: ['\''echo "RESULT %s %s PATH=$INPUT_PATH CONTEXT=$INPUT_CONTEXT DOCKERFILE=$INPUT_DOCKERFILE STRATEGY=$INPUT_STRATEGY"'\'']\n' "$j" "$image"
+    printf '  script: ['\''echo "RESULT %s %s PATH=$INPUT_PATH CONTEXT=$INPUT_CONTEXT DOCKERFILE=$INPUT_DOCKERFILE STRATEGY=$INPUT_STRATEGY FLOW_PATH=$DOMESTIK_INPUT_PATH FLOW_CONTEXT=$DOMESTIK_INPUT_CONTEXT FLOW_DOCKERFILE=$DOMESTIK_INPUT_DOCKERFILE FLOW_STRATEGY=$DOMESTIK_INPUT_STRATEGY"'\'']\n' "$j" "$image"
     printf '  artifacts: {when: on_failure}\n'
     if [ "$j" = build ] && [ -n "${BUILD_VARIABLES:-}" ]; then
       printf '  variables:\n'
@@ -69,6 +75,9 @@ git -c user.name=t -c user.email=t@example.com commit -qm "feat: x"
 git checkout -q -b feature/x
 args=()
 for j in $jobs; do args+=("domestik:$j"); done
+while IFS= read -r v; do
+  [ -z "$v" ] || args+=(--variable "$v")
+done <<<"${PROJECT_VARIABLES:-}"
 gcl --force-shell-executor "${args[@]}" >"$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
 for j in $jobs; do
   sed -n "s/.*> RESULT \($j .*\)/\1/p" "$tmp/out" | sed "${names[@]}" | grep . || {

@@ -8,7 +8,7 @@ Spec : `domestik-docs/docs/superpowers/plans/2026-12-05-sp02-git-ci-design.md` (
 
 ```
 scripts/<composant>.sh      logique des composants (sh POSIX), commune aux plateformes
-scripts/lib.sh              log, die, need_env, need_cmd, input, output, detect_stack, check_path, enter_path, inside_repo, build_inputs, registry_auth, valid_tag, valid_digest, ensure_pkgs, ci_platform, valid_version, release_auth, gitlab_api
+scripts/lib.sh              log, die, need_env, need_cmd, input, output, setting, detect_stack, check_path, enter_path, inside_repo, build_inputs, registry_auth, valid_tag, valid_digest, ensure_pkgs, ci_platform, valid_version, release_auth, gitlab_api
 scripts/gh-run.sh           GitHub/Forgejo : lance un composant dans son image de job (docker run)
 images.env                  images des jobs, épinglées : une seule source pour GitLab et GitHub
 gitlab/<composant>.yml      sources des composants GitLab (marqueurs @@script et @@image), flows compris (flow-gitflow, flow-simple)

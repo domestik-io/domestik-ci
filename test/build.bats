@@ -391,3 +391,43 @@ web_dockerfile() {
   [ -f "$WORK/image.ref" ]
   [ ! -e apps/web/image.ref ]
 }
+
+# GitLab : les entrées du flow arrivent en DOMESTIK_INPUT_*, les variables du client en INPUT_*.
+@test "build takes the flow inputs from DOMESTIK_INPUT_*" {
+  web_dockerfile
+  touch Dockerfile
+  DOMESTIK_INPUT_PATH=apps/web DOMESTIK_INPUT_CONTEXT=. DOMESTIK_INPUT_DOCKERFILE=Dockerfile DOMESTIK_INPUT_STRATEGY=auto run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--context=dir://$WORK( |$)"
+  called "^executor .*--dockerfile=$WORK/Dockerfile( |$)"
+  DOMESTIK_INPUT_STRATEGY=buildpack DOMESTIK_INPUT_PATH=apps/web INPUT_BUILD_ID=1 run_script build
+  [ "$status" -eq 0 ]
+  called "^creator .*-app=$WORK/apps/web( |$)"
+}
+
+@test "build lets a client INPUT_ variable win over the flow input" {
+  mkdir -p app front && touch app/Dockerfile.prod
+  INPUT_CONTEXT=app INPUT_DOCKERFILE=app/Dockerfile.prod INPUT_STRATEGY=dockerfile \
+    DOMESTIK_INPUT_CONTEXT=front DOMESTIK_INPUT_DOCKERFILE=front/none DOMESTIK_INPUT_STRATEGY=buildpack run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--context=dir://$WORK/app( |$)"
+  called "^executor .*--dockerfile=$WORK/app/Dockerfile.prod( |$)"
+  not_called '^creator'
+  # Une variable du client vide laisse la main à l'entrée du flow.
+  : >"$CALLS"
+  touch front/Dockerfile
+  INPUT_CONTEXT='' DOMESTIK_INPUT_CONTEXT=front DOMESTIK_INPUT_DOCKERFILE=front/Dockerfile run_script build
+  [ "$status" -eq 0 ]
+  called "^executor .*--context=dir://$WORK/front( |$)"
+}
+
+@test "build ignores INPUT_PATH when DOMESTIK_INPUT_PATH is set, even empty" {
+  touch Dockerfile
+  local v
+  for v in "" .; do
+    : >"$CALLS"
+    INPUT_PATH=../elsewhere DOMESTIK_INPUT_PATH="$v" run_script build
+    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+    called "^executor .*--context=dir://$WORK( |$)"
+  done
+}

@@ -206,3 +206,21 @@ physical() { (cd -- "$1" && pwd -P); }
   [ "$status" -eq 0 ]
   assert_no_secret
 }
+
+# GitLab : l'entrée du flow arrive en DOMESTIK_INPUT_PATH ; INPUT_PATH peut servir au client.
+@test "lint reads path from DOMESTIK_INPUT_PATH, and INPUT_PATH only without it" {
+  mkdir -p apps/web && touch apps/web/package.json
+  stub_script npm 'pwd -P >>"$CALLS"'
+  INPUT_PATH=elsewhere DOMESTIK_INPUT_PATH=apps/web run_script lint
+  [ "$status" -eq 0 ]
+  called "^$(cd apps/web && pwd -P)$"
+  touch package.json
+  local v
+  for v in "" .; do
+    : >"$CALLS"
+    INPUT_PATH=elsewhere DOMESTIK_INPUT_PATH="$v" run_script lint
+    [ "$status" -eq 0 ]
+    called "^npm run lint --if-present$"
+    called "^$(pwd -P)$"
+  done
+}
