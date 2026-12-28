@@ -207,3 +207,99 @@ image_of() {
   [ "$status" -eq 0 ]
   not_called " -e BP_"
 }
+
+# DOM-113 : path, côté hôte (choix de l'image), avant tout démarrage de conteneur.
+run_gh() {
+  run --separate-stderr $SH "$SCRIPTS/gh-run.sh" "$@"
+}
+
+@test "gh-run detects the stack in path" {
+  touch "$WORK/go.mod"
+  mkdir -p "$WORK/apps/web" && touch "$WORK/apps/web/package.json"
+  local c
+  for c in lint test; do
+    : >"$CALLS"
+    INPUT_PATH=apps/web run_gh "$c"
+    [ "$status" -eq 0 ]
+    called " $(image_of DOMESTIK_NODE_IMAGE) $RUN_SH/$c.sh$"
+    called " -e INPUT_PATH "
+  done
+}
+
+@test "gh-run refuses a path outside the repository before anything else" {
+  touch "$WORK/go.mod"
+  mkdir "$BATS_TEST_TMPDIR/work-evil" && touch "$BATS_TEST_TMPDIR/work-evil/go.mod"
+  ln -s ../work-evil "$WORK/out"
+  local c p
+  for c in lint test build; do
+    for p in ../work-evil out /etc; do
+      INPUT_PATH="$p" INPUT_IMAGE=alpine run_gh "$c"
+      [ "$status" -eq 1 ] || { echo "$c accepted: $p" >&2; return 1; }
+      contains "$stderr" "input path must stay inside the repository"
+    done
+    INPUT_PATH=apps/web run_gh "$c"
+    [ "$status" -eq 1 ]
+    contains "$stderr" "path not found: apps/web"
+  done
+  not_called '^docker'
+}
+
+@test "gh-run picks the build image from path" {
+  mkdir -p "$WORK/apps/web"
+  touch "$WORK/Dockerfile"
+  echo '{}' >"$WORK/composer.json"
+  # Dockerfile et composer.json de la racine ignorés.
+  INPUT_PATH=apps/web run_gh build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_IMAGE) $RUN_SH/build.sh$"
+  : >"$CALLS"
+  echo '{}' >"$WORK/apps/web/composer.json"
+  INPUT_PATH=apps/web run_gh build
+  called " $(image_of DOMESTIK_CNB_PHP_IMAGE) $RUN_SH/build.sh$"
+  : >"$CALLS"
+  touch "$WORK/apps/web/Dockerfile"
+  INPUT_PATH=apps/web run_gh build
+  called " $(image_of DOMESTIK_KANIKO_IMAGE) $RUN_SH/build.sh$"
+}
+
+@test "gh-run fails like build when the buildpacks would build another directory than path" {
+  mkdir -p "$WORK/apps/web"
+  INPUT_PATH=apps/web INPUT_CONTEXT=. run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "strategy: buildpack"
+  not_called '^docker'
+}
+
+@test "gh-run refuses a context or dockerfile outside the repository" {
+  touch "$BATS_TEST_TMPDIR/Dockerfile"
+  INPUT_DOCKERFILE=../Dockerfile run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "input dockerfile must stay inside the repository"
+  INPUT_CONTEXT=.. run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "input context must stay inside the repository"
+  not_called '^docker'
+}
+
+# Un chemin absolu désigne le montage du conteneur (/workspace), pas l'hôte du runner.
+@test "gh-run reads an absolute /workspace path as a path of the repository" {
+  mkdir -p "$WORK/docker" && touch "$WORK/docker/app.Dockerfile"
+  INPUT_DOCKERFILE=/workspace/docker/app.Dockerfile INPUT_CONTEXT=/workspace run_gh build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_KANIKO_IMAGE) $RUN_SH/build.sh$"
+}
+
+@test "gh-run fails like build when a named Dockerfile is missing" {
+  mkdir -p "$WORK/apps/web"
+  INPUT_PATH=apps/web INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  INPUT_STRATEGY=dockerfile INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 1 ]
+  contains "$stderr" "Dockerfile not found: docker/typo"
+  not_called '^docker'
+  # Sans path, l'action unitaire garde le repli de v1.4.0.
+  INPUT_DOCKERFILE=docker/typo run_gh build
+  [ "$status" -eq 0 ]
+  called " $(image_of DOMESTIK_CNB_IMAGE) $RUN_SH/build.sh$"
+}

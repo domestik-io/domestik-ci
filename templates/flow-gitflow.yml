@@ -26,6 +26,19 @@ spec:
       default: auto
       options: [auto, manual]
       description: "manual : le déploiement en prod (domestik:deploy-prod) attend un clic dans le pipeline de main."
+    path:
+      default: ""
+      description: "Dossier du dépôt où tournent lint et test, et où la stack est détectée ; vide pour la racine."
+    context:
+      default: ""
+      description: "Contexte du build, relatif à la racine du dépôt ; vide pour path."
+    dockerfile:
+      default: ""
+      description: "Chemin du Dockerfile, depuis la racine du dépôt ; vide pour <path>/Dockerfile."
+    strategy:
+      default: auto
+      options: [auto, dockerfile, buildpack]
+      description: "auto : kaniko si le Dockerfile existe, sinon buildpacks."
 ---
 workflow:
   rules:
@@ -166,6 +179,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -174,6 +200,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -416,6 +569,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "alpine:3.22"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^feature\//
@@ -432,16 +586,37 @@ workflow:
     - if: $INPUT_STACK == "node"
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
-    - exists: [go.mod]
+    # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - exists: [composer.json]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - exists: [requirements.txt, pyproject.toml]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - exists: [package.json]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "node:22"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/go.mod"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "golang:1.26"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/composer.json"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "composer:2"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "python:3.12"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
     - when: on_success
@@ -449,7 +624,8 @@ workflow:
     - |
       # Composant lint : lance le linter de la stack s'il est configuré, sinon ne fait rien.
       #
-      # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
+      # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut),
+      # path (dossier du dépôt où tourner, défaut . ; la stack y est détectée, le lockfile y est cherché).
       # Commandes par défaut :
       #   node    npm ci (npm install sans package-lock.json), puis npm run lint --if-present
       #   python  si ruff est déclaré (requirements*.txt ou pyproject.toml) : installation des
@@ -557,6 +733,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -565,6 +754,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -756,6 +1072,9 @@ workflow:
       # Aucun secret de déploiement pour le code du client et de ses dépendances.
       drop_secrets
 
+      # Tout le composant, commande du client comprise, tourne dans path.
+      enter_path
+
       script="$(input script "")"
       if [ -n "$script" ]; then
         run_user_script "$script"
@@ -814,6 +1133,7 @@ workflow:
     entrypoint: [""]
   variables:
     INPUT_STACK: $[[ inputs.stack ]]
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
     DOMESTIK_STACK_IMAGE: "alpine:3.22"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
@@ -830,16 +1150,37 @@ workflow:
     - if: $INPUT_STACK == "node"
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
-    - exists: [go.mod]
+    # path vide ou « . » : les fichiers de la racine ; sinon, ceux de path seulement.
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [go.mod]
       variables:
         DOMESTIK_STACK_IMAGE: "golang:1.26"
-    - exists: [composer.json]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [composer.json]
       variables:
         DOMESTIK_STACK_IMAGE: "composer:2"
-    - exists: [requirements.txt, pyproject.toml]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [requirements.txt, pyproject.toml]
       variables:
         DOMESTIK_STACK_IMAGE: "python:3.12"
-    - exists: [package.json]
+    - if: $DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == "."
+      exists: [package.json]
+      variables:
+        DOMESTIK_STACK_IMAGE: "node:22"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/go.mod"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "golang:1.26"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/composer.json"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "composer:2"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/requirements.txt", "$[[ inputs.path ]]/pyproject.toml"]
+      variables:
+        DOMESTIK_STACK_IMAGE: "python:3.12"
+    - if: $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/package.json"]
       variables:
         DOMESTIK_STACK_IMAGE: "node:22"
     - when: on_success
@@ -847,7 +1188,8 @@ workflow:
     - |
       # Composant test : lance les tests de la stack du dépôt.
       #
-      # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut).
+      # Entrées : stack (auto|node|python|php|go, défaut auto), script (remplace la commande par défaut),
+      # path (dossier du dépôt où tourner, défaut . ; la stack y est détectée, le lockfile y est cherché).
       # Commandes par défaut :
       #   node    npm ci (npm install sans package-lock.json), puis npm test
       #   python  pip install -r requirements.txt (pip install . avec seulement pyproject.toml), puis
@@ -954,6 +1296,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -962,6 +1317,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -1153,6 +1635,9 @@ workflow:
       # Aucun secret de déploiement pour le code du client et de ses dépendances.
       drop_secrets
 
+      # Tout le composant, commande du client comprise, tourne dans path.
+      enter_path
+
       script="$(input script "")"
       if [ -n "$script" ]; then
         run_user_script "$script"
@@ -1197,17 +1682,39 @@ workflow:
     name: domestik-registry
     action: access
   variables:
+    # Les entrées du flow voyagent en DOMESTIK_INPUT_* : un client v1 pose peut-être déjà INPUT_*
+    # (variables: globales, job surchargé, variables du projet), et le script les lit d'abord.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
+    DOMESTIK_INPUT_CONTEXT: "$[[ inputs.context ]]"
+    DOMESTIK_INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    DOMESTIK_INPUT_STRATEGY: $[[ inputs.strategy ]]
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
     DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-base:0.4.702"
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH !~ /^(feature|release|hotfix)\// && $CI_COMMIT_BRANCH != "develop"
       when: never
-    - exists: [Dockerfile]
+    - if: $DOMESTIK_INPUT_STRATEGY == "dockerfile"
       variables:
         DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
-    # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon).
-    - exists: [composer.json]
+    # Le Dockerfile que le script cherchera : l'entrée dockerfile, sinon <path>/Dockerfile, sinon
+    # celui de la racine. Pas de kaniko avec la stratégie buildpack.
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE != ""
+      exists: ["$[[ inputs.dockerfile ]]"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
+      exists: [Dockerfile]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    - if: $DOMESTIK_INPUT_STRATEGY != "buildpack" && $DOMESTIK_INPUT_DOCKERFILE == "" && $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/Dockerfile"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "ghcr.io/osscontainertools/kaniko:v1.29.2-debug"
+    # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon). Une
+    # seule règle pour la racine, path et context : avec un composer.json à la racine et une
+    # application Node dans path, jammy-full est pris aussi (builder plus gros, qui construit Node).
+    - exists: [composer.json, "$[[ inputs.path ]]/composer.json", "$[[ inputs.context ]]/composer.json"]
       variables:
         DOMESTIK_BUILD_IMAGE: "paketobuildpacks/builder-jammy-full:0.3.726"
     - when: on_success
@@ -1216,8 +1723,9 @@ workflow:
       # Composant build : construit l'image du dépôt, sans démon ni privilège.
       #
       # Entrées :
-      #   context     répertoire de build, relatif à la racine du dépôt (défaut .)
-      #   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut Dockerfile)
+      #   path        dossier du composant dans le dépôt (défaut .)
+      #   context     répertoire de build, relatif à la racine du dépôt (défaut : path)
+      #   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut : <path>/Dockerfile)
       #   strategy    auto|dockerfile|buildpack (défaut auto : Dockerfile présent -> kaniko, sinon CNB)
       #   build_id    identifiant unique du build (pipeline ou run), obligatoire pour buildpack
       #   revision    SHA du commit construit (GitLab : $CI_COMMIT_SHA, GitHub : github.sha), posé en
@@ -1330,6 +1838,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -1338,6 +1859,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -1528,9 +2176,7 @@ workflow:
 
       need_env DOMESTIK_IMAGE
       root="$(pwd)"
-      context="$(input context .)"
-      dockerfile="$(input dockerfile Dockerfile)"
-      strategy="$(input strategy auto)"
+      build_inputs ""
       revision="$(input revision "")"
       case "$revision" in
         '') log "warning: no revision: the image will have no org.opencontainers.image.revision label, promote will not be able to check its code" ;;
@@ -1542,24 +2188,18 @@ workflow:
           ;;
       esac
 
-      [ -d "$context" ] || die "build directory not found: $context"
-      context_abs="$(cd "$context" && pwd)"
+      context="$build_context"
+      dockerfile="$build_dockerfile"
+      strategy="$build_strategy"
+      # Chemin de la racine tel quel, puis le dossier réel du contexte sous elle : un contexte qui est un
+      # lien symbolique est construit par son dossier.
+      context_real="$(_physical "$context")"
+      context_abs="$root${context_real#"$(pwd -P)"}"
       case "$dockerfile" in
         /*) dockerfile_abs="$dockerfile" ;;
         *) dockerfile_abs="$root/$dockerfile" ;;
       esac
-
-      case "$strategy" in
-        auto)
-          if [ -f "$dockerfile" ]; then strategy=dockerfile; else strategy=buildpack; fi
-          log "auto strategy: $strategy"
-          ;;
-        dockerfile)
-          [ -f "$dockerfile" ] || die "dockerfile strategy, but Dockerfile not found: $dockerfile"
-          ;;
-        buildpack) ;;
-        *) die "unknown strategy: $strategy (auto, dockerfile or buildpack)" ;;
-      esac
+      if [ "$(setting strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
 
       rm -f "$root/image.tar" "$root/image.ref"
 
@@ -1817,6 +2457,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -1825,6 +2478,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -2171,6 +2951,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -2179,6 +2972,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -2607,6 +3527,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -2615,6 +3548,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -3153,6 +4213,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -3161,6 +4234,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -3700,6 +4900,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -3708,6 +4921,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -4334,6 +5674,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -4342,6 +5695,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -4815,6 +6295,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -4823,6 +6316,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -5324,6 +6944,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -5332,6 +6965,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,
@@ -5803,6 +7563,19 @@ workflow:
         fi
       }
 
+      # setting NOM [DÉFAUT] : entrée path, context, dockerfile ou strategy. Sur GitLab, les entrées d'un
+      # flow arrivent en DOMESTIK_INPUT_<NOM> : les INPUT_<NOM> restent au client, qui les posait avant.
+      #   context, dockerfile, strategy : INPUT_<NOM> non vide, sinon DOMESTIK_INPUT_<NOM>, sinon DÉFAUT.
+      #   path, nom nouveau qu'un client peut employer pour autre chose : DOMESTIK_INPUT_PATH seul dès
+      #   qu'il est défini, même vide ; sinon (GitHub) INPUT_PATH.
+      setting() {
+        _name="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+        _set="$(_value "INPUT_$_name")"
+        if [ "$1" = path ] && [ -n "${DOMESTIK_INPUT_PATH+set}" ]; then _set=; fi
+        [ -n "$_set" ] || _set="$(_value "DOMESTIK_INPUT_$_name")"
+        printf '%s\n' "${_set:-${2:-}}"
+      }
+
       # resolve_stack : entrée stack (auto|node|python|php|go), auto résolu par detect_stack.
       resolve_stack() {
         _stack="$(input stack auto)"
@@ -5811,6 +7584,133 @@ workflow:
           node | python | php | go) echo "$_stack" ;;
           *) die "unknown stack: $_stack (auto, node, python, php or go)" ;;
         esac
+      }
+
+      # --- Chemins donnés au dépôt du client (path, context, dockerfile). Le répertoire courant est la
+      # racine du dépôt. Un chemin peut commencer par « - » : devant cd et dirname, il est précédé de « ./ ».
+
+      # _physical CHEMIN : chemin réel (liens symboliques suivis, chaînes comprises) de CHEMIN, ou de sa
+      # plus longue partie existante. Échoue sur une boucle de liens.
+      _physical() {
+        _p="$1"
+        case "$_p" in
+          /*) ;;
+          *) _p="./$_p" ;;
+        esac
+        _hops=0
+        while :; do
+          while [ ! -e "$_p" ] && [ ! -L "$_p" ]; do _p="$(dirname "$_p")"; done
+          if [ -d "$_p" ]; then
+            (CDPATH='' cd -P -- "$_p" && pwd -P)
+            return
+          fi
+          _dir="$(CDPATH='' cd -P -- "$(dirname "$_p")" && pwd -P)" || return 1
+          if [ ! -L "$_p" ]; then
+            printf '%s/%s\n' "$_dir" "${_p##*/}"
+            return
+          fi
+          _hops=$((_hops + 1))
+          [ "$_hops" -le 40 ] || return 1
+          _target="$(readlink "$_p")" || return 1
+          case "$_target" in
+            /*) _p="$_target" ;;
+            *) _p="$_dir/$_target" ;;
+          esac
+        done
+      }
+
+      # inside_repo CHEMIN : vrai si CHEMIN, liens suivis, reste dans le dépôt.
+      inside_repo() {
+        _repo="$(pwd -P)"
+        _real="$(_physical "$1")" || return 1
+        case "$_real" in
+          "$_repo" | "$_repo"/*) ;;
+          *) return 1 ;;
+        esac
+      }
+
+      # check_path CHEMIN : entrée path, avec les mêmes règles que le CEL de domestik-api : « . », ou des
+      # segments [A-Za-z0-9._-] séparés par « / », sans segment « . » ni « .. », 255 caractères au plus ;
+      # un dossier du dépôt, qu'aucun lien symbolique ne fait sortir.
+      check_path() {
+        _bad="input path must stay inside the repository: $1"
+        if [ "$1" != . ]; then
+          case "$1" in
+            '' | /* | */ | *//* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*)
+              die "$_bad (relative path of letters, digits, '.', '_', '-' and '/')"
+              ;;
+          esac
+          case "/$1/" in
+            */./* | */../*) die "$_bad ('.' and '..' segments are not allowed)" ;;
+          esac
+          [ "${#1}" -le 255 ] || die "$_bad (255 characters at most)"
+        fi
+        [ -d "./$1" ] || die "path not found: $1"
+        inside_repo "$1" || die "$_bad (a symbolic link leads outside)"
+      }
+
+      # enter_path : se place dans le dossier de l'entrée path (défaut « . », la racine).
+      enter_path() {
+        _path="$(setting path .)"
+        check_path "$_path"
+        if [ "$_path" != . ]; then
+          log "working directory: $_path"
+          CDPATH='' cd -- "./$_path"
+        fi
+      }
+
+      # _check_loose NOM CHEMIN : entrées context et dockerfile. Leurs formes publiées depuis 1.0 (./app,
+      # app/, chemin absolu) restent acceptées, sans segment « .. » et sans sortir du dépôt.
+      _check_loose() {
+        case "/$2/" in
+          */../*) die "input $1 must stay inside the repository: $2 ('..' segments are not allowed)" ;;
+        esac
+        inside_repo "$2" || die "input $1 must stay inside the repository: $2 leads outside"
+      }
+
+      # build_inputs [MONTAGE] : entrées du build, communes à build.sh et à gh-run.sh. Pose build_path,
+      # build_context, build_dockerfile et build_strategy (dockerfile ou buildpack, auto résolu). Un
+      # context vide vaut path, un dockerfile vide <path>/Dockerfile. MONTAGE : préfixe des chemins
+      # absolus écrits pour le conteneur (gh-run.sh vérifie sur l'hôte du runner).
+      build_inputs() {
+        build_path="$(setting path .)"
+        check_path "$build_path"
+        build_context="$(setting context "$build_path")"
+        _dockerfile=Dockerfile
+        if [ "$build_path" != . ]; then _dockerfile="$build_path/Dockerfile"; fi
+        build_dockerfile="$(setting dockerfile "$_dockerfile")"
+        if [ -n "${1:-}" ]; then
+          case "$build_context" in
+            "$1") build_context=. ;;
+            "$1"/*) build_context="${build_context#"$1"/}" ;;
+          esac
+          case "$build_dockerfile" in
+            "$1"/*) build_dockerfile="${build_dockerfile#"$1"/}" ;;
+          esac
+        fi
+        _check_loose context "$build_context"
+        [ -d "$build_context" ] || die "build directory not found: $build_context"
+
+        build_strategy="$(setting strategy auto)"
+        case "$build_strategy" in
+          auto | dockerfile) ;;
+          buildpack) return 0 ;;
+          *) die "unknown strategy: $build_strategy (auto, dockerfile or buildpack)" ;;
+        esac
+        _check_loose dockerfile "$build_dockerfile"
+        if [ -f "$build_dockerfile" ]; then
+          build_strategy=dockerfile
+        elif [ "$build_strategy" = dockerfile ]; then
+          die "dockerfile strategy, but Dockerfile not found: $build_dockerfile"
+        # Un Dockerfile nommé et absent : erreur. Exception : INPUT_DOCKERFILE sans path, que les clients
+        # du composant unitaire et de l'action posaient avant path, garde le repli sur les buildpacks.
+        elif [ -n "$(setting dockerfile)" ] && { [ "$build_path" != . ] || [ -z "${INPUT_DOCKERFILE:-}" ]; }; then
+          die "Dockerfile not found: $build_dockerfile (fix the path, or remove the dockerfile input to use the buildpacks)"
+        elif [ "$build_path" != . ] && [ "$(_physical "$build_context")" != "$(_physical "$build_path")" ]; then
+          die "no Dockerfile found at $build_dockerfile, and the buildpacks would build the context $build_context instead of the path $build_path: add a Dockerfile or point to it with the dockerfile input, remove the context input so that the buildpacks build the path, or set strategy: buildpack to build the context on purpose"
+        else
+          build_strategy=buildpack
+        fi
       }
 
       # registry_auth DIR : écrit DIR/config.json (0600), identifiants de DOMESTIK_REGISTRY pour crane,

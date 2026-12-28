@@ -1,12 +1,15 @@
 name: domestik build
 description: "Construit l'image sans privilège : kaniko si un Dockerfile existe, sinon buildpacks Paketo. Documentation : docs/components/build.md"
 inputs:
+  path:
+    description: "Dossier du composant dans le dépôt ; vide pour la racine."
+    default: ""
   context:
-    description: Répertoire de build, relatif à la racine du dépôt.
-    default: "."
+    description: "Répertoire de build, relatif à la racine du dépôt ; vide pour path, ou la racine."
+    default: ""
   dockerfile:
-    description: Chemin du Dockerfile, relatif à la racine du dépôt.
-    default: Dockerfile
+    description: "Chemin du Dockerfile, relatif à la racine du dépôt ; vide pour <path>/Dockerfile, ou Dockerfile."
+    default: ""
   strategy:
     description: "auto (kaniko si le Dockerfile existe, sinon buildpacks), dockerfile ou buildpack."
     default: auto
@@ -15,6 +18,7 @@ runs:
   steps:
     - shell: sh
       env:
+        INPUT_PATH: ${{ inputs.path }}
         INPUT_CONTEXT: ${{ inputs.context }}
         INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
         INPUT_STRATEGY: ${{ inputs.strategy }}

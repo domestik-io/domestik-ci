@@ -39,7 +39,30 @@ Les jobs GitLab portent les noms des composants unitaires (`domestik:test`, `dom
 | Nom | Type | Défaut | Description |
 |---|---|---|---|
 | `stack` | string | `auto` | Stack du dépôt pour `lint` et `test` : `auto` (détection : `go.mod`, `composer.json`, `requirements.txt` ou `pyproject.toml`, `package.json`), `node`, `python`, `php` ou `go`. |
+| `path` | string | vide | Dossier du dépôt où tournent `lint` et `test`, et où la stack est détectée ; vide pour la racine. |
+| `context` | string | vide | Contexte du build, relatif à la racine du dépôt ; vide pour `path`. |
+| `dockerfile` | string | vide | Chemin du Dockerfile, depuis la racine du dépôt ; vide pour `<path>/Dockerfile`. |
+| `strategy` | `auto` \| `dockerfile` \| `buildpack` | `auto` | `auto` : kaniko si le Dockerfile existe, sinon buildpacks. |
 | `prod_approval` | string | `auto` | `manual` : GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) ; GitHub, le merge de release tague et promeut **sans déployer**, et la prod se déploie en lançant le workflow sur `main` (`workflow_dispatch`, job `deploy-prod-manual`, voir « Prod manuelle sur GitHub »). |
+
+### Code dans un sous-dossier
+
+Sans ces quatre entrées, le pipeline est le même qu'avant. Avec le code dans `apps/web` et le Dockerfile à la racine :
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/flow-gitflow@1
+    inputs:
+      path: apps/web
+      context: .
+      dockerfile: Dockerfile
+```
+
+Sur GitHub, les mêmes entrées se passent sous `with:` à l'appel du workflow `gitflow.yml`.
+
+Limite : le lockfile doit être dans `path` (il n'est pas cherché à la racine), et seul npm est géré (DOM-109). En `strategy: auto`, si aucun Dockerfile n'est trouvé, que `path` est donné et que `context` désigne un autre dossier, le build échoue au lieu de construire autre chose que `path` : indiquer le Dockerfile avec `dockerfile`, retirer `context`, ou poser `strategy: buildpack`. Sur GitLab, écrire `dockerfile` sans `./` et non absolu : sinon l'image du job est choisie pour les buildpacks. Détails dans [build](build.md).
+
+Un `dockerfile` donné et introuvable est une erreur. Sur GitLab, donner à `path` le dossier réel, pas un lien symbolique : `rules:exists` ne suit pas les liens. Sur GitLab, une variable `INPUT_CONTEXT`, `INPUT_DOCKERFILE` ou `INPUT_STRATEGY` déjà posée par le client l'emporte sur l'entrée du flow.
 
 ## Sorties
 

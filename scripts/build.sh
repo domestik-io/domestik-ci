@@ -3,8 +3,9 @@
 # Composant build : construit l'image du dépôt, sans démon ni privilège.
 #
 # Entrées :
-#   context     répertoire de build, relatif à la racine du dépôt (défaut .)
-#   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut Dockerfile)
+#   path        dossier du composant dans le dépôt (défaut .)
+#   context     répertoire de build, relatif à la racine du dépôt (défaut : path)
+#   dockerfile  chemin du Dockerfile, relatif à la racine du dépôt (défaut : <path>/Dockerfile)
 #   strategy    auto|dockerfile|buildpack (défaut auto : Dockerfile présent -> kaniko, sinon CNB)
 #   build_id    identifiant unique du build (pipeline ou run), obligatoire pour buildpack
 #   revision    SHA du commit construit (GitLab : $CI_COMMIT_SHA, GitHub : github.sha), posé en
@@ -22,9 +23,7 @@
 
 need_env DOMESTIK_IMAGE
 root="$(pwd)"
-context="$(input context .)"
-dockerfile="$(input dockerfile Dockerfile)"
-strategy="$(input strategy auto)"
+build_inputs ""
 revision="$(input revision "")"
 case "$revision" in
   '') log "warning: no revision: the image will have no org.opencontainers.image.revision label, promote will not be able to check its code" ;;
@@ -36,24 +35,18 @@ case "$revision" in
     ;;
 esac
 
-[ -d "$context" ] || die "build directory not found: $context"
-context_abs="$(cd "$context" && pwd)"
+context="$build_context"
+dockerfile="$build_dockerfile"
+strategy="$build_strategy"
+# Chemin de la racine tel quel, puis le dossier réel du contexte sous elle : un contexte qui est un
+# lien symbolique est construit par son dossier.
+context_real="$(_physical "$context")"
+context_abs="$root${context_real#"$(pwd -P)"}"
 case "$dockerfile" in
   /*) dockerfile_abs="$dockerfile" ;;
   *) dockerfile_abs="$root/$dockerfile" ;;
 esac
-
-case "$strategy" in
-  auto)
-    if [ -f "$dockerfile" ]; then strategy=dockerfile; else strategy=buildpack; fi
-    log "auto strategy: $strategy"
-    ;;
-  dockerfile)
-    [ -f "$dockerfile" ] || die "dockerfile strategy, but Dockerfile not found: $dockerfile"
-    ;;
-  buildpack) ;;
-  *) die "unknown strategy: $strategy (auto, dockerfile or buildpack)" ;;
-esac
+if [ "$(setting strategy auto)" = auto ]; then log "auto strategy: $strategy"; fi
 
 rm -f "$root/image.tar" "$root/image.ref"
 

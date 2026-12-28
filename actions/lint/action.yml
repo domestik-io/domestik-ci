@@ -10,6 +10,9 @@ inputs:
   image:
     description: Image du job ; vide pour l'image de la stack.
     default: ""
+  path:
+    description: "Dossier du dépôt où tourne le composant, et où la stack est détectée."
+    default: "."
 runs:
   using: composite
   steps:
@@ -18,4 +21,5 @@ runs:
         INPUT_STACK: ${{ inputs.stack }}
         INPUT_SCRIPT: ${{ inputs.script }}
         INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_PATH: ${{ inputs.path }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/gh-run.sh" lint

@@ -34,9 +34,11 @@ fi
 cd "$workspace"
 case "$component" in
   lint | test)
+    path="$(setting path .)"
+    check_path "$path"
     image="$(input image "")"
     if [ -z "$image" ]; then
-      case "$(resolve_stack)" in
+      case "$(CDPATH='' cd -- "./$path" && resolve_stack)" in
         node) image="$DOMESTIK_NODE_IMAGE" ;;
         python) image="$DOMESTIK_PYTHON_IMAGE" ;;
         php) image="$DOMESTIK_PHP_IMAGE" ;;
@@ -45,12 +47,12 @@ case "$component" in
     fi
     ;;
   build)
-    strategy="$(input strategy auto)"
-    if [ "$strategy" = dockerfile ] || { [ "$strategy" = auto ] && [ -f "$(input dockerfile Dockerfile)" ]; }; then
+    build_inputs /workspace
+    if [ "$build_strategy" = dockerfile ]; then
       image="$DOMESTIK_KANIKO_IMAGE"
     else
       # jammy-full (buildpack PHP) pour un projet PHP, jammy-base sinon.
-      if [ -f "$(input context .)/composer.json" ]; then
+      if [ -f "$build_context/composer.json" ]; then
         image="$DOMESTIK_CNB_PHP_IMAGE"
       else
         image="$DOMESTIK_CNB_IMAGE"

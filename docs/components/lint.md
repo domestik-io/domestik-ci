@@ -26,8 +26,18 @@ L'ordre de détection départage les dépôts mixtes : un projet Laravel (`compo
 |---|---|---|---|
 | `stage` | string | `test` | GitLab seulement : stage du job `domestik:lint`. |
 | `stack` | `auto` \| `node` \| `python` \| `php` \| `go` | `auto` | Stack du dépôt ; `auto` la détecte. |
-| `script` | string | vide | Commande qui remplace le lint par défaut, exécutée par `sh -e` à la racine du dépôt. |
+| `script` | string | vide | Commande qui remplace le lint par défaut, exécutée par `sh -e` dans `path`. |
 | `image` | string | vide | Image du job ; vide pour l'image de la stack (tableau ci-dessus). |
+| `path` | string | `.` | Dossier du dépôt où tourne le composant : la stack y est détectée et toutes les commandes y sont lancées, `script` compris. |
+
+`path` est un chemin relatif à la racine du dépôt (lettres, chiffres, `.`, `_`, `-` et `/`, sans segment `.` ni `..`, 255 caractères au plus). Un dossier absent, ou qu'un lien symbolique fait sortir du dépôt, fait échouer le job. Limite : le lockfile doit être dans `path` (il n'est pas cherché à la racine), et seul npm est géré (DOM-109). Sur GitLab, donner à `path` le dossier réel, pas un lien symbolique : `rules:exists` ne suit pas les liens.
+
+```yaml gitlab
+include:
+  - component: $CI_SERVER_FQDN/domestik/ci/lint@1
+    inputs:
+      path: apps/web
+```
 
 ## Sorties
 

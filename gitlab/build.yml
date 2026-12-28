@@ -5,12 +5,15 @@ spec:
     stage:
       default: build
       description: Stage du job domestik:build.
+    path:
+      default: ""
+      description: "Dossier du composant dans le dépôt ; vide pour la racine."
     context:
-      default: "."
-      description: Répertoire de build, relatif à la racine du dépôt.
+      default: ""
+      description: "Répertoire de build, relatif à la racine du dépôt ; vide pour path, ou la racine."
     dockerfile:
-      default: Dockerfile
-      description: Chemin du Dockerfile, relatif à la racine du dépôt.
+      default: ""
+      description: "Chemin du Dockerfile, relatif à la racine du dépôt ; vide pour <path>/Dockerfile, ou Dockerfile."
     strategy:
       default: auto
       options: [auto, dockerfile, buildpack]
@@ -25,8 +28,13 @@ spec:
     name: domestik-registry
     action: access
   variables:
-    INPUT_CONTEXT: $[[ inputs.context ]]
-    INPUT_DOCKERFILE: $[[ inputs.dockerfile ]]
+    # Pas INPUT_PATH : un client peut déjà employer ce nom.
+    DOMESTIK_INPUT_PATH: "$[[ inputs.path ]]"
+    INPUT_CONTEXT: "$[[ inputs.context ]]"
+    INPUT_DOCKERFILE: "$[[ inputs.dockerfile ]]"
+    # L'entrée à part : un client peut surcharger INPUT_DOCKERFILE, et le Dockerfile de la racine
+    # garde alors l'image kaniko.
+    DOMESTIK_DOCKERFILE: "$[[ inputs.dockerfile ]]"
     INPUT_STRATEGY: $[[ inputs.strategy ]]
     INPUT_BUILD_ID: $CI_PIPELINE_ID
     INPUT_REVISION: $CI_COMMIT_SHA
@@ -35,12 +43,20 @@ spec:
     - if: $INPUT_STRATEGY == "dockerfile"
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
-    - if: $INPUT_STRATEGY == "auto"
+    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE != ""
       exists: ["$[[ inputs.dockerfile ]]"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && ($DOMESTIK_INPUT_PATH == "" || $DOMESTIK_INPUT_PATH == ".")
+      exists: [Dockerfile]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
+    - if: $INPUT_STRATEGY == "auto" && $DOMESTIK_DOCKERFILE == "" && $DOMESTIK_INPUT_PATH != "" && $DOMESTIK_INPUT_PATH != "."
+      exists: ["$[[ inputs.path ]]/Dockerfile"]
+      variables:
+        DOMESTIK_BUILD_IMAGE: "@@image KANIKO@@"
     # Projet PHP : jammy-full, seul builder Paketo avec le buildpack PHP (jammy-base sinon).
-    - exists: [composer.json, "$[[ inputs.context ]]/composer.json"]
+    - exists: [composer.json, "$[[ inputs.path ]]/composer.json", "$[[ inputs.context ]]/composer.json"]
       variables:
         DOMESTIK_BUILD_IMAGE: "@@image CNB_PHP@@"
     - when: on_success
